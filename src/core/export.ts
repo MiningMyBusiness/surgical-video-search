@@ -1,0 +1,104 @@
+import type { SearchHit, SearchResult } from "./types.ts";
+
+export function formatTimestamp(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const hrs = Math.floor(s / 3600);
+  const mins = Math.floor((s % 3600) / 60);
+  const rem = s % 60;
+  const mm = String(mins).padStart(2, "0");
+  const ss = String(rem).padStart(2, "0");
+  return hrs > 0 ? `${hrs}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+function escapeCsvCell(val: string | number): string {
+  const str = String(val);
+  if (/[",\n\r]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+export function buildHitsCsv(result: SearchResult): string {
+  const header = [
+    "rank",
+    "query",
+    "case_id",
+    "case_title",
+    "procedure",
+    "source",
+    "timestamp_sec",
+    "timestamp_formatted",
+    "segment_id",
+    "confidence_pct",
+    "cosine_score",
+  ];
+  const rows = result.hits.map((h: SearchHit) =>
+    [
+      h.rank,
+      result.query,
+      h.caseId,
+      h.caseTitle,
+      h.procedure,
+      h.source,
+      h.timestampSec,
+      formatTimestamp(h.timestampSec),
+      h.segmentId,
+      (h.confidence * 100).toFixed(2),
+      h.score.toFixed(6),
+    ]
+      .map(escapeCsvCell)
+      .join(","),
+  );
+  return [header.join(","), ...rows].join("\n") + "\n";
+}
+
+export function buildHitsJson(result: SearchResult): string {
+  const payload = {
+    query: result.query,
+    wordings: result.wordings,
+    weights: result.weights,
+    encoderSource: result.encoderSource,
+    exportedAt: new Date().toISOString(),
+    hitCount: result.hits.length,
+    hits: result.hits.map((h) => ({
+      rank: h.rank,
+      caseId: h.caseId,
+      caseTitle: h.caseTitle,
+      procedure: h.procedure,
+      source: h.source,
+      timestampSec: h.timestampSec,
+      timestampFormatted: formatTimestamp(h.timestampSec),
+      segmentId: h.segmentId,
+      confidence: Number(h.confidence.toFixed(6)),
+      confidencePct: Number((h.confidence * 100).toFixed(2)),
+      cosineScore: Number(h.score.toFixed(6)),
+    })),
+  };
+  return JSON.stringify(payload, null, 2) + "\n";
+}
+
+export function triggerFileDownload(
+  content: string,
+  filename: string,
+  mimeType: string,
+): void {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function slugifyFilename(text: string): string {
+  return (
+    text
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 48) || "search-results"
+  );
+}

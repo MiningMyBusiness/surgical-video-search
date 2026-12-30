@@ -1,0 +1,16 @@
+{
+  "name": "surgical-video-search-api",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:init:remote": "wrangler d1 execute surgical-video-search-telemetry --remote --file=./schema.sql",
+    "db:init:local": "wrangler d1 execute surgical-video-search-telemetry --local --file=./schema.sql"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250214.0",
+    "wrangler": "^3.109.0"
+  }
+}

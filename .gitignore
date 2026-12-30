@@ -1,0 +1,10 @@
+node_modules/
+dist/
+cloudflare-worker/node_modules/
+cloudflare-worker/dist/
+cloudflare-worker/.wrangler/
+public/media
+playwright-report/
+test-results/
+.DS_Store
+*.log
