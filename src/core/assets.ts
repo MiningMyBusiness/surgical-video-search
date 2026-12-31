@@ -3,7 +3,8 @@
  * (ONNX models and demo_features.bin).
  */
 
-export const ASSET_CACHE_NAME = "surgical-video-search-assets-v1";
+export const ASSET_CACHE_NAME = "surgical-video-search-assets-v2";
+const LEGACY_CACHE_NAMES = ["surgical-video-search-assets-v1"] as const;
 
 function getAppBaseHref(): string {
   const base = import.meta.env.BASE_URL || "/";
@@ -28,7 +29,7 @@ export function resolveVendorUrl(filename: string): string {
 /**
  * Resolve a large binary/media asset (models/*.onnx, demo/*) against VITE_ASSET_BASE_URL.
  * - Dev: VITE_ASSET_BASE_URL=/media
- * - Prod: VITE_ASSET_BASE_URL=https://huggingface.co/datasets/kdb6df/surgical-video-search-assets/resolve/main/v1
+ * - Prod: VITE_ASSET_BASE_URL=https://huggingface.co/datasets/kdb6df/surgical-video-search-assets/resolve/main/v2
  */
 export function resolveAssetUrl(relativePath: string): string {
   const cleanRel = relativePath.replace(/^\/+/, "");
@@ -52,42 +53,31 @@ export interface DownloadProgress {
   fromCache: boolean;
 }
 
-/**
- * Fetch an immutable binary asset with Cache API persistence and streaming progress.
- * Subsequent loads return from the browser Cache API instantaneously and work offline.
- */
-export async function fetchCachedBinary(
+/** Remove legacy v1 Cache API buckets in the background so returning users reclaim storage quota. */
+export async function cleanupLegacyAssetCaches(): Promise<void> {
+  if (typeof caches === "undefined") return;
+  for (const name of LEGACY_CACHE_NAMES) {
+    try {
+      await caches.delete(name);
+    } catch {
+      // Non-fatal in restricted contexts
+    }
+  }
+}
+
+async function downloadFromNetwork(
+  url: string,
   relativePath: string,
   expectedBytes?: number,
   onProgress?: (p: DownloadProgress) => void,
   signal?: AbortSignal,
+  cacheMode?: RequestCache,
 ): Promise<Uint8Array> {
-  const url = resolveAssetUrl(relativePath);
-  const canCache = typeof caches !== "undefined";
-
-  if (canCache) {
-    try {
-      const cache = await caches.open(ASSET_CACHE_NAME);
-      const cached = await cache.match(url);
-      if (cached && cached.ok) {
-        const buf = await cached.arrayBuffer();
-        const bytes = new Uint8Array(buf);
-        if (!expectedBytes || bytes.byteLength === expectedBytes) {
-          onProgress?.({
-            loadedBytes: bytes.byteLength,
-            totalBytes: bytes.byteLength,
-            progress: 1,
-            fromCache: true,
-          });
-          return bytes;
-        }
-      }
-    } catch {
-      // Cache API unavailable (e.g., restricted context) — fall through to network
-    }
-  }
-
-  const response = await fetch(url, { signal, mode: "cors" });
+  const response = await fetch(url, {
+    signal,
+    mode: "cors",
+    ...(cacheMode ? { cache: cacheMode } : {}),
+  });
   if (!response.ok) {
     throw new Error(`Failed to fetch ${relativePath} (HTTP ${response.status})`);
   }
@@ -152,6 +142,59 @@ export async function fetchCachedBinary(
       progress: 1,
       fromCache: false,
     });
+  }
+
+  return bytes;
+}
+
+/**
+ * Fetch an immutable binary asset with Cache API persistence and streaming progress.
+ * Subsequent loads return from the browser Cache API instantaneously and work offline.
+ */
+export async function fetchCachedBinary(
+  relativePath: string,
+  expectedBytes?: number,
+  onProgress?: (p: DownloadProgress) => void,
+  signal?: AbortSignal,
+): Promise<Uint8Array> {
+  const url = resolveAssetUrl(relativePath);
+  const canCache = typeof caches !== "undefined";
+
+  if (canCache) {
+    try {
+      const cache = await caches.open(ASSET_CACHE_NAME);
+      const cached = await cache.match(url);
+      if (cached && cached.ok) {
+        const buf = await cached.arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        if (!expectedBytes || bytes.byteLength === expectedBytes) {
+          onProgress?.({
+            loadedBytes: bytes.byteLength,
+            totalBytes: bytes.byteLength,
+            progress: 1,
+            fromCache: true,
+          });
+          return bytes;
+        }
+      }
+    } catch {
+      // Cache API unavailable (e.g., restricted context) — fall through to network
+    }
+  }
+
+  let bytes = await downloadFromNetwork(url, relativePath, expectedBytes, onProgress, signal);
+
+  // If browser HTTP cache returned a stale version (e.g. unversioned local /media/...),
+  // retry once bypassing HTTP cache before failing with a size mismatch.
+  if (expectedBytes && bytes.byteLength !== expectedBytes) {
+    bytes = await downloadFromNetwork(
+      url,
+      relativePath,
+      expectedBytes,
+      onProgress,
+      signal,
+      "reload",
+    );
   }
 
   if (expectedBytes && bytes.byteLength !== expectedBytes) {
@@ -219,4 +262,5 @@ export async function listCachedAssets(): Promise<CachedAssetInfo[]> {
 export async function clearAssetCache(): Promise<void> {
   if (typeof caches === "undefined") return;
   await caches.delete(ASSET_CACHE_NAME);
+  await cleanupLegacyAssetCaches();
 }

@@ -10,7 +10,7 @@ import type {
 
 /**
  * Execute ranked retrieval across one or more VideoCases using a pre-encoded
- * 3-seed query vector, returning top-K non-maximum-suppressed hits and
+ * multi-seed query vector, returning top-K non-maximum-suppressed hits and
  * per-case calibrated confidence timelines.
  */
 export function searchVideoCases(

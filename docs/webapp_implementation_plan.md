@@ -3,7 +3,7 @@
 This document specifies the architecture, deployment setup (**GitHub Pages + Public Hugging Face Static Dataset Repo**), phased implementation roadmap, and automated verification suite for the **100% static, client-side Surgical Video Search web application**.
 
 Work is split cleanly across two repositories:
-1. **Model & Demo Asset Producer (`light-adapter-surgvideo-text`)**: Python scripts that export the trained vision student (`chest`), the 3-seed multimodal adapter (`liver`), the in-browser `MedCPT` text encoder + WordPiece vocabulary, deterministic parity fixtures, and 5 stitched & pre-indexed clinical cases from **Open-H-Embodiment (`cmr_surgical`, CC BY 4.0)**.
+1. **Model & Demo Asset Producer (`light-adapter-surgvideo-text`)**: Python scripts that export the trained vision student (`chest`), the 6-seed combined multimodal adapter (`liver+image-linear-decay`, combining 3 MLP-vision seeds and 3 linear-vision seeds for stronger Critical View of Safety retrieval), the in-browser `MedCPT` text encoder + WordPiece vocabulary, deterministic parity fixtures, and 5 stitched & pre-indexed clinical cases from **Open-H-Embodiment (`cmr_surgical`, CC BY 4.0)**.
 2. **Static Web Application (`surgical-video-search`)**: A zero-backend TypeScript + Vite single-page app deployed to **GitHub Pages** that fetches immutable binary weights/media from **Hugging Face** and supports both **instant pre-indexed clinical demo search** (works on any browser, even without WebGPU) and **100% private on-device WebGPU indexing** of a user's local surgical recordings.
 
 ---
@@ -13,13 +13,13 @@ Work is split cleanly across two repositories:
 ```mermaid
 flowchart LR
     subgraph Repo1["1. light-adapter-surgvideo-text (Local Python Build)"]
-        PT["chest (ConvNeXt-Tiny)<br/>+ liver Adapter (3 seeds)<br/>+ MedCPT-Query-Encoder"] --> EXP["14_export_webapp.py"]
+        PT["chest (ConvNeXt-Tiny)<br/>+ liver+image-linear-decay (6 seeds)<br/>+ MedCPT-Query-Encoder"] --> EXP["14_export_webapp.py"]
         OH["Open-H cmr_surgical<br/>(val-split episodes)"] --> DEMO["15_build_openh_demo.py"]
     end
 
     subgraph HF["2. Public Hugging Face Dataset Repo (Unsharded Binary CDN)"]
-        EXP --> HF_MODELS["v1/models/<br/>chest.onnx (~57 MB)<br/>medcpt.onnx (~110–218 MB)<br/>adapter_vision.onnx (~6.3 MB)<br/>adapter_text.onnx (~4.0 MB)"]
-        DEMO --> HF_DEMO["v1/demo/<br/>cases/*.mp4 (5 stitched cases)<br/>cases/*.webp (sprite strips)<br/>demo_features.bin (<3 MB)"]
+        EXP --> HF_MODELS["v1/models/<br/>chest.onnx (~58.6 MB)<br/>medcpt.onnx (~218.9 MB)<br/>adapter_vision.onnx (~11 MB)<br/>adapter_text.onnx (~8 MB)"]
+        DEMO --> HF_DEMO["v1/demo/<br/>cases/*.mp4 (5 stitched cases)<br/>cases/*.webp (sprite strips)<br/>demo_features.bin (~21.8 MB)"]
     end
 
     subgraph GHP["3. GitHub Pages (surgical-video-search Static App <2 MB)"]
@@ -65,10 +65,10 @@ flowchart LR
 
 ## 2. Core Technical Design Decisions
 
-### 2.1 Decoupled Vision Backbone (`chest`) and Adapter (`liver`)
-* **Vision Student (`chest.onnx`, ~57 MB FP16):** Exported from `data/distill/chest/last.pt` (`ConvNeXt-Tiny` + `Linear(768, 1536)` + baked-in teacher `mean`/`std` scaling buffers). Outputs raw `1536-d` features.
-* **Temporal Pooling Before Projection:** The `liver` adapter (`data/adapters/liver/seed{0,1,2}.pt`) uses **9-second centered temporal pooling** (`pool_seconds = 9`) over raw `1536-d` features within the same video/segment (ignoring dropped black frames), *before* passing through `Adapter.encode_vision`.
-* **Hot-Swappable Adapter (`adapter_vision.onnx` ~6.3 MB, `adapter_text.onnx` ~4.0 MB):** Storing raw `1536-d` FP16 embeddings (`~11 MB` per hour of 1 fps video) in the browser's OPFS / IndexedDB means upgrading the adapter in the future never requires users to re-decode or re-run `ConvNeXt-Tiny` on their local surgical videos—re-projecting 1 hour of cached `1536-d` vectors through `adapter_vision.onnx` takes `< 25 ms`.
+### 2.1 Decoupled Vision Backbone (`chest`) and Combined Adapter (`liver+image-linear-decay`)
+* **Vision Student (`chest.onnx`, ~58.6 MB FP16):** Exported from `data/distill/chest/last.pt` (`ConvNeXt-Tiny` + `Linear(768, 1536)` + baked-in teacher `mean`/`std` scaling buffers). Outputs raw `1536-d` features.
+* **Temporal Pooling Before Projection:** The combined `liver+image-linear-decay` adapter (`data/adapters/liver/seed{0,1,2}.pt` + `data/adapters/image-linear-decay/seed{0,1,2}.pt`, 6 models total, `3072-d` concatenated embedding) uses **9-second centered temporal pooling** (`pool_seconds = 9`) over raw `1536-d` features within the same video/segment (ignoring dropped black frames), *before* passing through `Adapter.encode_vision` (where `liver` uses the 2-layer `ProjectionHead` and `image-linear-decay` uses a bias-free single `LinearHead`).
+* **Hot-Swappable Adapter (`adapter_vision.onnx` ~11 MB, `adapter_text.onnx` ~8 MB):** Storing raw `1536-d` FP16 embeddings (`~11 MB` per hour of 1 fps video) in the browser's OPFS / IndexedDB means upgrading the adapter (such as moving from 3-seed `liver` to 6-seed `liver+image-linear-decay`) never requires users to re-decode or re-run `ConvNeXt-Tiny` on their local surgical videos—re-projecting 1 hour of cached `1536-d` vectors through `adapter_vision.onnx` takes `< 35 ms`.
 
 ### 2.2 100% Client-Side Text Query Pipeline (`MedCPT` + Future Expansion Hook)
 * **In-Browser Text ONNX (`medcpt.onnx` + `adapter_text.onnx`):**

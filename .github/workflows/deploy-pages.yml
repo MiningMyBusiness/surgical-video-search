@@ -40,7 +40,7 @@ jobs:
           fi
           npm run build
         env:
-          VITE_ASSET_BASE_URL: https://huggingface.co/datasets/kdb6df/surgical-video-search-assets/resolve/main/v1
+          VITE_ASSET_BASE_URL: https://huggingface.co/datasets/kdb6df/surgical-video-search-assets/resolve/main/v2
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

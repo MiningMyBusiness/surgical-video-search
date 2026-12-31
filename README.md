@@ -3,16 +3,16 @@
 A 100% static, client-side web application for natural language search over surgical video libraries.
 
 - **Instant Pre-Indexed Clinical Demo:** Search across 5 Open-H-Embodiment (`cmr_surgical`, CC BY 4.0) robotic hysterectomy and inguinal hernia cases in `< 50 ms` on page load with `0 MB` of vision ONNX downloads.
-- **100% On-Device Free-Text Search:** Lazily runs `MedCPT` + 3-seed `liver` text adapter in-browser via ONNX Runtime WASM SIMD (works even on browsers without WebGPU), supporting `;`-separated weighted multi-phrasing (`0.7` primary weight).
+- **100% On-Device Free-Text Search:** Lazily runs `MedCPT` + 6-seed `liver+image-linear-decay` text adapter in-browser via ONNX Runtime WASM SIMD (works even on browsers without WebGPU), supporting `;`-separated weighted multi-phrasing (`0.7` primary weight).
 - **Private On-Device Local Video Indexing:** Drop any local `.mp4` / `.mov` / `.webm` surgical video to index it at 1 fps inside a streaming WebGPU (`shader-f16`) Web Worker (`BATCH = 8`, black-frame filter, Pillow-exact fixed-point bicubic resize) with **0 bytes uploaded**. Raw `1536-d` FP16 features (~11 MB/hr) and chunked sprite sheets persist in IndexedDB.
-- **Interactive Calibrated Timeline Heatmap & Moment Strips:** Visualizes calibrated 3-seed sigmoid match confidence across the surgery with episode cut markers, hover sprite previews, 3-frame (`-2s, 0s, +2s`) highlight strips, keyboard shortcuts (`/` search, `J`/`K` or `[`/`]` next/prev hit, `Space` play/pause), and CSV/JSON export.
+- **Interactive Calibrated Timeline Heatmap & Moment Strips:** Visualizes calibrated 6-seed sigmoid match confidence across the surgery with episode cut markers, hover sprite previews, 3-frame (`-2s, 0s, +2s`) highlight strips, keyboard shortcuts (`/` search, `J`/`K` or `[`/`]` next/prev hit, `Space` play/pause), and CSV/JSON export.
 
 ## Environment Configuration
 
 | Environment | File | `VITE_ASSET_BASE_URL` |
 |---|---|---|
 | Local Development | `.env.development` | `/media` (reads from `public/media/` symlink) |
-| GitHub Pages Production | `.env.production` | `https://huggingface.co/datasets/kdb6df/surgical-video-search-assets/resolve/main/v1` |
+| GitHub Pages Production | `.env.production` | `https://huggingface.co/datasets/kdb6df/surgical-video-search-assets/resolve/main/v2` |
 
 ## Development & Testing
 

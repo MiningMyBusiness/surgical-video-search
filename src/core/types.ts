@@ -113,7 +113,7 @@ export interface VideoCase {
   frameCount: number;
   timestampsSec: Int32Array;
   segmentIds: Int32Array;
-  /** Pre-projected 3-seed vision vectors [frameCount * 1536] */
+  /** Pre-projected 6-seed vision vectors [frameCount * 3072] */
   visionProj: Float32Array;
   /** Demo single sprite sheet URL & layout */
   demoSprite?: {
