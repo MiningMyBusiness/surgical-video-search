@@ -577,6 +577,27 @@ a:hover {
   padding: 2px 2px 0;
 }
 
+.privacy-disclosure-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.no-phi-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.42);
+  color: #fcd34d;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
 .link-btn {
   background: none;
   border: none;
@@ -902,6 +923,218 @@ a:hover {
   margin-top: 2px;
   font-size: 11px;
   color: var(--text-muted);
+}
+
+/* Surgical Phase Recognition Panel */
+.phase-panel {
+  padding: 10px 14px 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.phase-panel:empty {
+  display: none;
+}
+
+.phase-controls-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.phase-controls-left,
+.phase-controls-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.phase-optin-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+
+.phase-muted {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.phase-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+}
+
+.phase-status-ok {
+  border-color: rgba(201, 231, 74, 0.38);
+  background: rgba(201, 231, 74, 0.08);
+  color: var(--ska-lime);
+}
+
+.phase-status-ood {
+  border-color: rgba(184, 197, 207, 0.25);
+  color: var(--text-secondary);
+}
+
+.phase-status-loading {
+  border-color: var(--accent-border);
+  color: var(--ska-blue-bright);
+}
+
+.phase-select {
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.phase-viterbi-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.phase-viterbi-toggle input[type="checkbox"] {
+  accent-color: var(--ska-blue);
+  cursor: pointer;
+}
+
+.phase-bar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.phase-current-readout {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 4px;
+  font-weight: 600;
+}
+
+.phase-bar {
+  position: relative;
+  width: 100%;
+  height: 16px;
+  border-radius: 4px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+}
+
+.phase-seg {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border: none;
+  padding: 0;
+  margin: 0;
+  border-right: 1px solid rgba(0, 16, 24, 0.55);
+  opacity: 0.9;
+  transition: opacity 0.14s ease, filter 0.14s ease;
+}
+
+.phase-seg:hover {
+  opacity: 1;
+  filter: brightness(1.18);
+  z-index: 2;
+}
+
+.phase-seg.dimmed {
+  opacity: 0.22;
+}
+
+.phase-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.phase-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  transition: all 0.12s ease;
+}
+
+.phase-chip:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.phase-chip.active {
+  border-color: var(--ska-lime);
+  background: rgba(201, 231, 74, 0.12);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.phase-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.phase-filter-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(201, 231, 74, 0.32);
+  background: rgba(201, 231, 74, 0.08);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.hit-phase-row {
+  display: flex;
+  align-items: center;
+}
+
+.hit-phase-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(0, 16, 24, 0.5);
+  font-size: 10.5px;
+  font-weight: 600;
 }
 
 /* Heatmap */

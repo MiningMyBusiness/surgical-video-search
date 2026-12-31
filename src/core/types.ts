@@ -1,3 +1,5 @@
+import type { Binned3sSegment } from "./phaseTypes.ts";
+
 export interface SeedCalibration {
   seed: number;
   logTemp: number;
@@ -115,6 +117,8 @@ export interface VideoCase {
   segmentIds: Int32Array;
   /** Pre-projected 6-seed vision vectors [frameCount * 3072] */
   visionProj: Float32Array;
+  /** Optional 3-second binned raw 1536-d chest.onnx features for procedure & phase recognition */
+  binned3s?: Binned3sSegment[];
   /** Demo single sprite sheet URL & layout */
   demoSprite?: {
     url: string;

@@ -23,6 +23,17 @@ import {
 } from "../core/export.ts";
 import { decodeFloat16Bytes } from "../core/float16.ts";
 import { checkWebGpuCapability, type GpuCapability } from "../core/ortLoader.ts";
+import { PhaseInferenceEngine } from "../core/phaseEngine.ts";
+import {
+  findChapterAtTimestamp,
+  hydrateChapterColors,
+} from "../core/phaseMath.ts";
+import type {
+  CasePhaseState,
+  PhaseChapter,
+  PhaseMeta,
+  ProcedurePhaseMeta,
+} from "../core/phaseTypes.ts";
 import {
   isRemoteApiConfigured,
   loadPrivacySettings,
@@ -88,6 +99,9 @@ export class SurgicalSearchApp {
 
   private meta: AdapterMeta | null = null;
   private manifest: DemoManifest | null = null;
+  private phaseMeta: PhaseMeta | null = null;
+  private phaseEngine = new PhaseInferenceEngine();
+  private phaseStates = new Map<string, CasePhaseState>();
   private starterQueries: StarterQuery[] = [];
   private queryEncoder: QueryEncoder | null = null;
   private gpuCap: GpuCapability = { supported: false, shaderF16: false, gpuName: null };
@@ -134,6 +148,7 @@ export class SurgicalSearchApp {
   private playerMetaEl!: HTMLElement;
   private chapterPillsEl!: HTMLElement;
   private relinkOverlayEl!: HTMLElement;
+  private phasePanelEl!: HTMLElement;
   private heatmapAxisEl!: HTMLElement;
   private resultsHeaderTitleEl!: HTMLElement;
   private resultsMetaEl!: HTMLElement;
@@ -195,17 +210,23 @@ export class SurgicalSearchApp {
     void cleanupLegacyAssetCaches();
 
     // Check WebGPU capability in parallel with loading lightweight app metadata
-    const [gpuCap, meta, manifest, starters] = await Promise.all([
+    const [gpuCap, meta, manifest, starters, phaseMeta] = await Promise.all([
       checkWebGpuCapability(),
       this.fetchJson<AdapterMeta>(resolveMetaUrl("adapter_meta.json")),
       this.fetchJson<DemoManifest>(resolveMetaUrl("demo_manifest.json")),
       this.fetchJson<StarterQueriesFile>(resolveMetaUrl("starter_queries.json")),
+      this.fetchJson<PhaseMeta>(resolveMetaUrl("phase_meta.json")).catch(() => null),
     ]);
 
     this.gpuCap = gpuCap;
     this.meta = meta;
     this.manifest = manifest;
+    this.phaseMeta = phaseMeta;
     this.starterQueries = starters.queries;
+
+    if (phaseMeta) {
+      this.initDemoPhaseStates(phaseMeta);
+    }
 
     this.updateGpuStatusUI();
     this.updateFooterAttribution();
@@ -429,7 +450,7 @@ export class SurgicalSearchApp {
                     id="search-input"
                     data-testid="search-input"
                     class="search-input"
-                    placeholder="Describe an action, anatomy, or instrument (use ; for synonyms, e.g. sewing tissue; needle driver)"
+                    placeholder="Describe an action, anatomy, or instrument — do not enter patient names or PHI (use ; for synonyms)"
                     autocomplete="off"
                     spellcheck="false"
                   />
@@ -498,6 +519,8 @@ export class SurgicalSearchApp {
                     <button type="button" class="btn btn-ghost btn-sm" id="next-hit-btn" title="Next hit (J or ])" disabled>Next Hit →</button>
                   </div>
                 </div>
+
+                <div class="phase-panel" id="phase-panel" data-testid="phase-panel"></div>
 
                 <div class="heatmap-section">
                   <div class="heatmap-header">
@@ -777,6 +800,7 @@ export class SurgicalSearchApp {
     this.playerMetaEl = this.root.querySelector<HTMLElement>("#player-meta")!;
     this.chapterPillsEl = this.root.querySelector<HTMLElement>("#chapter-pills")!;
     this.relinkOverlayEl = this.root.querySelector<HTMLElement>("#relink-overlay")!;
+    this.phasePanelEl = this.root.querySelector<HTMLElement>("#phase-panel")!;
     this.heatmapAxisEl = this.root.querySelector<HTMLElement>("#heatmap-axis")!;
     this.resultsHeaderTitleEl = this.root.querySelector<HTMLElement>("#results-header-title")!;
     this.resultsMetaEl = this.root.querySelector<HTMLElement>("#results-meta")!;
@@ -868,9 +892,11 @@ export class SurgicalSearchApp {
     // Video playhead sync
     this.videoEl.addEventListener("timeupdate", () => {
       this.heatmap.setCurrentTime(this.videoEl.currentTime);
+      this.updateActivePhaseReadout();
     });
     this.videoEl.addEventListener("seeked", () => {
       this.heatmap.setCurrentTime(this.videoEl.currentTime);
+      this.updateActivePhaseReadout();
     });
 
     // Hit navigation & playback controls
@@ -895,14 +921,14 @@ export class SurgicalSearchApp {
     // Exports
     this.exportCsvBtn.addEventListener("click", () => {
       if (!this.currentResult) return;
-      const csv = buildHitsCsv(this.currentResult);
+      const csv = buildHitsCsv(this.currentResult, this.getActivePhaseChaptersMap());
       const slug = slugifyFilename(this.currentResult.query);
       triggerFileDownload(csv, `surgical-hits-${slug}.csv`, "text/csv;charset=utf-8");
     });
 
     this.exportJsonBtn.addEventListener("click", () => {
       if (!this.currentResult) return;
-      const json = buildHitsJson(this.currentResult);
+      const json = buildHitsJson(this.currentResult, this.getActivePhaseChaptersMap());
       const slug = slugifyFilename(this.currentResult.query);
       triggerFileDownload(
         json,
@@ -1317,13 +1343,14 @@ export class SurgicalSearchApp {
       this.playerTitleEl.innerHTML = `
         <span>${escapeHtml(videoCase.title)}</span>
         <span class="player-proc-editor">
+          <span class="phase-muted" style="font-weight: 500;">Procedure:</span>
           <input
             type="text"
             id="player-proc-input"
             data-testid="player-proc-input"
             class="player-proc-input"
             list="procedure-datalist"
-            placeholder="Procedure (optional — pick or type)"
+            placeholder="Optional — pick or type any procedure"
             value="${escapeHtml(currentVal)}"
             aria-label="Procedure type for ${escapeHtml(videoCase.title)}"
           />
@@ -1403,7 +1430,9 @@ export class SurgicalSearchApp {
     this.heatmapAxisEl.innerHTML = ticks.map((t) => `<span>${t}</span>`).join("");
 
     this.renderSidebarCases();
+    this.renderPhasePanel();
     this.syncHeatmap();
+    this.renderResults();
 
     // If scope is "current", re-run active query on the newly selected case
     if (changed && this.searchScope === "current" && this.currentResult) {
@@ -1536,7 +1565,30 @@ export class SurgicalSearchApp {
     const totalMs = (res.encodeMs + res.searchMs).toFixed(1);
     const encLabel =
       res.encoderSource === "starter-cache" ? "starter cache" : "on-device MedCPT";
-    this.resultsHeaderTitleEl.textContent = `Ranked Moments (${res.hits.length})`;
+
+    // Optional phase filter restricted to the active case's selected phase
+    const activePhaseState = this.activeCaseId
+      ? this.phaseStates.get(this.activeCaseId)
+      : undefined;
+    const activeFilterKey = activePhaseState?.enabled
+      ? activePhaseState.filterPhaseKey
+      : null;
+
+    const displayedHits: Array<{ hit: SearchHit; origIdx: number }> = [];
+    for (let i = 0; i < res.hits.length; i++) {
+      const h = res.hits[i];
+      if (activeFilterKey && this.activeCaseId) {
+        if (h.caseId !== this.activeCaseId) continue;
+        const chapters = this.getActiveChapters(this.activeCaseId);
+        const ch = findChapterAtTimestamp(chapters, h.timestampSec);
+        if (!ch || ch.phaseKey !== activeFilterKey) continue;
+      }
+      displayedHits.push({ hit: h, origIdx: i });
+    }
+
+    this.resultsHeaderTitleEl.textContent = activeFilterKey
+      ? `Ranked Moments (${displayedHits.length} of ${res.hits.length})`
+      : `Ranked Moments (${res.hits.length})`;
     this.resultsMetaEl.textContent = `${totalMs} ms (${encLabel}) · ${res.wordings.length > 1 ? `${res.wordings.length} weighted phrasings` : `"${res.query}"`}`;
 
     const hasHits = res.hits.length > 0;
@@ -1551,6 +1603,26 @@ export class SurgicalSearchApp {
     }
 
     const nodes: HTMLElement[] = [];
+
+    if (activeFilterKey && activePhaseState && this.activeCaseId) {
+      const chapters = this.getActiveChapters(this.activeCaseId);
+      const matchCh = chapters.find((c) => c.phaseKey === activeFilterKey);
+      const filterBanner = document.createElement("div");
+      filterBanner.className = "phase-filter-banner";
+      filterBanner.innerHTML = `
+        <span>Filtered to phase: <strong style="color: ${escapeHtml(matchCh?.color ?? "var(--ska-lime)")};">${escapeHtml(matchCh?.phaseLabel ?? activeFilterKey)}</strong></span>
+        <button type="button" class="link-btn" id="clear-phase-filter-btn">Show all</button>
+      `;
+      filterBanner
+        .querySelector("#clear-phase-filter-btn")!
+        .addEventListener("click", () => {
+          activePhaseState.filterPhaseKey = null;
+          this.renderPhasePanel();
+          this.renderResults();
+        });
+      nodes.push(filterBanner);
+    }
+
     const topConfidence = res.hits[0].confidence;
     if (topConfidence < 0.2) {
       const warn = document.createElement("div");
@@ -1560,8 +1632,16 @@ export class SurgicalSearchApp {
       nodes.push(warn);
     }
 
-    for (let idx = 0; idx < res.hits.length; idx++) {
-      nodes.push(this.buildHitCard(res.hits[idx], idx));
+    if (displayedHits.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "results-empty";
+      empty.textContent =
+        "No top-15 hits fall inside the selected surgical phase. Click 'Show all' above to see all hits.";
+      nodes.push(empty);
+    } else {
+      for (const { hit, origIdx } of displayedHits) {
+        nodes.push(this.buildHitCard(hit, origIdx));
+      }
     }
     this.resultsListEl.replaceChildren(...nodes);
   }
@@ -1582,6 +1662,14 @@ export class SurgicalSearchApp {
     card.dataset.timestampSec = String(hit.timestampSec);
     card.dataset.caseId = hit.caseId;
 
+    const hitChapters = this.getActiveChapters(hit.caseId);
+    const hitPhase = hitChapters.length > 0
+      ? findChapterAtTimestamp(hitChapters, hit.timestampSec)
+      : null;
+    const hitPhaseBadge = hitPhase
+      ? `<span class="hit-phase-pill" style="border-color: ${escapeHtml(hitPhase.color ?? "#0090d0")}66; color: ${escapeHtml(hitPhase.color ?? "#0090d0")};"><span class="phase-swatch" style="background: ${escapeHtml(hitPhase.color ?? "#0090d0")};"></span>${escapeHtml(hitPhase.phaseLabel)}</span>`
+      : "";
+
     card.innerHTML = `
       <div class="hit-card-top">
         <div class="hit-left">
@@ -1593,6 +1681,7 @@ export class SurgicalSearchApp {
           <span class="conf-badge ${confClass}" title="Calibrated ${this.meta?.numSeeds ?? 6}-seed match probability (raw cosine: ${hit.score.toFixed(4)})">${pct}%</span>
         </div>
       </div>
+      ${hitPhaseBadge ? `<div class="hit-phase-row">${hitPhaseBadge}</div>` : ""}
       <div class="hit-strip"></div>
       <div class="hit-card-footer">
         <span class="hit-feedback-label">${existingVote ? (this.privacySettings.telemetryEnabled ? "Feedback recorded — thank you" : "Marked locally (telemetry off)") : "Relevant match?"}</span>
@@ -2059,6 +2148,14 @@ export class SurgicalSearchApp {
     this.renderSidebarCases();
     this.renderStarterChips();
 
+    if (this.activeCaseId === caseId) {
+      const input = this.playerTitleEl.querySelector<HTMLInputElement>("#player-proc-input");
+      if (input && input.value.trim() !== trimmed) {
+        input.value = trimmed;
+      }
+      this.renderPhasePanel();
+    }
+
     if (savedBadgeEl) {
       savedBadgeEl.classList.remove("hidden");
       window.setTimeout(() => savedBadgeEl.classList.add("hidden"), 1500);
@@ -2142,6 +2239,414 @@ export class SurgicalSearchApp {
     }
   }
 
+  // --- Procedure Detection & Surgical Phase Recognition ---
+
+  private getProcedureMetaByKey(key: string | null): ProcedurePhaseMeta | null {
+    if (!key || !this.phaseMeta) return null;
+    return this.phaseMeta.procedures.find((p) => p.key === key) ?? null;
+  }
+
+  private initDemoPhaseStates(phaseMeta: PhaseMeta): void {
+    for (const [caseId, dc] of Object.entries(phaseMeta.demoCases)) {
+      const isSupported = dc.detectedProcedure !== "other";
+      const procMeta = isSupported
+        ? this.getProcedureMetaByKey(dc.detectedProcedure)
+        : null;
+      const chaptersDefault = procMeta
+        ? hydrateChapterColors(dc.chaptersDefault, procMeta.phases)
+        : [];
+      const chaptersCompleteSurgery = procMeta
+        ? hydrateChapterColors(dc.chaptersCompleteSurgery, procMeta.phases)
+        : [];
+
+      this.phaseStates.set(caseId, {
+        enabled: true,
+        loading: false,
+        detection: {
+          detectedProcedure: dc.detectedProcedure,
+          isSupported,
+          confidence: dc.confidence,
+          probs: dc.procedureProbs,
+        },
+        activeProcedureKey: isSupported ? dc.detectedProcedure : null,
+        manualOverride: false,
+        completeSurgeryMode: false,
+        chaptersDefault,
+        chaptersCompleteSurgery,
+        filterPhaseKey: null,
+      });
+    }
+  }
+
+  private getActiveChapters(caseId: string): PhaseChapter[] {
+    const st = this.phaseStates.get(caseId);
+    if (!st || !st.enabled || !st.activeProcedureKey) return [];
+    return st.completeSurgeryMode ? st.chaptersCompleteSurgery : st.chaptersDefault;
+  }
+
+  private getActivePhaseChaptersMap(): Map<string, PhaseChapter[]> {
+    const map = new Map<string, PhaseChapter[]>();
+    for (const c of this.allCases()) {
+      const ch = this.getActiveChapters(c.id);
+      if (ch.length > 0) map.set(c.id, ch);
+    }
+    return map;
+  }
+
+  private async runLocalPhaseDetection(
+    videoCase: VideoCase,
+    forcedProcedureKey?: string,
+  ): Promise<void> {
+    if (!this.phaseMeta) return;
+    if (!videoCase.binned3s || videoCase.binned3s.length === 0) {
+      this.phaseStates.set(videoCase.id, {
+        enabled: true,
+        loading: false,
+        error: "No 3-second binned features available for this video.",
+        detection: null,
+        activeProcedureKey: null,
+        manualOverride: false,
+        completeSurgeryMode: false,
+        chaptersDefault: [],
+        chaptersCompleteSurgery: [],
+        filterPhaseKey: null,
+      });
+      this.renderPhasePanel();
+      return;
+    }
+
+    const prev = this.phaseStates.get(videoCase.id);
+    const state: CasePhaseState = {
+      enabled: true,
+      loading: true,
+      loadingMessage: forcedProcedureKey
+        ? `Running ${this.getProcedureMetaByKey(forcedProcedureKey)?.shortTitle ?? forcedProcedureKey} phase model...`
+        : "Detecting procedure type (WASM)...",
+      detection: prev?.detection ?? null,
+      activeProcedureKey: prev?.activeProcedureKey ?? null,
+      manualOverride: Boolean(forcedProcedureKey),
+      completeSurgeryMode: prev?.completeSurgeryMode ?? false,
+      chaptersDefault: [],
+      chaptersCompleteSurgery: [],
+      filterPhaseKey: null,
+    };
+    this.phaseStates.set(videoCase.id, state);
+    this.renderPhasePanel();
+
+    try {
+      let detection = state.detection;
+      if (!forcedProcedureKey) {
+        detection = await this.phaseEngine.detectProcedure(
+          videoCase.binned3s,
+          this.phaseMeta,
+          (msg) => {
+            state.loadingMessage = msg;
+            this.renderPhasePanel();
+          },
+        );
+        state.detection = detection;
+      }
+
+      const targetProcKey = forcedProcedureKey
+        ? forcedProcedureKey
+        : detection?.isSupported
+          ? detection.detectedProcedure
+          : null;
+
+      state.activeProcedureKey = targetProcKey;
+
+      if (targetProcKey) {
+        const procMeta = this.getProcedureMetaByKey(targetProcKey);
+        if (procMeta) {
+          const { chaptersDefault, chaptersCompleteSurgery } =
+            await this.phaseEngine.recognizePhases(
+              videoCase.binned3s,
+              procMeta,
+              this.phaseMeta,
+              (msg) => {
+                state.loadingMessage = msg;
+                this.renderPhasePanel();
+              },
+            );
+          state.chaptersDefault = chaptersDefault;
+          state.chaptersCompleteSurgery = chaptersCompleteSurgery;
+
+          // If user left the local video unlabeled, fill in the detected procedure name
+          if (videoCase.procedure === "local_video" && !forcedProcedureKey) {
+            void this.updateCaseProcedure(videoCase.id, procMeta.shortTitle);
+          }
+        }
+      }
+
+      state.loading = false;
+      state.loadingMessage = undefined;
+      state.error = undefined;
+    } catch (err) {
+      state.loading = false;
+      state.loadingMessage = undefined;
+      state.error = err instanceof Error ? err.message : String(err);
+    }
+
+    this.renderPhasePanel();
+    this.renderResults();
+  }
+
+  private renderPhasePanel(): void {
+    const videoCase = this.getCaseById(this.activeCaseId);
+    if (!videoCase || !this.phaseMeta) {
+      this.phasePanelEl.innerHTML = "";
+      return;
+    }
+
+    const st = this.phaseStates.get(videoCase.id);
+    const isDemo = videoCase.source === "demo";
+
+    // Opt-in state for local videos before user clicks "Detect Procedure & Phases"
+    if (!st || !st.enabled) {
+      if (isDemo) {
+        const demoMeta = this.phaseMeta.demoCases[videoCase.id];
+        if (!demoMeta) {
+          this.phasePanelEl.innerHTML = "";
+          return;
+        }
+        this.phasePanelEl.innerHTML = `
+          <div class="phase-controls-row">
+            <span class="phase-muted">Surgical phase timeline is off (search only).</span>
+            <button type="button" class="btn btn-ghost btn-sm" id="enable-phase-btn" data-testid="enable-phase-btn">Show Surgical Phases</button>
+          </div>
+        `;
+        this.phasePanelEl
+          .querySelector("#enable-phase-btn")!
+          .addEventListener("click", () => {
+            if (st) st.enabled = true;
+            this.renderPhasePanel();
+            this.renderResults();
+          });
+        return;
+      }
+
+      this.phasePanelEl.innerHTML = `
+        <div class="phase-controls-row">
+          <div class="phase-optin-copy">
+            <strong>Surgical Phase Timeline</strong>
+            <span class="phase-muted">Optional · Detects 6 supported procedures &amp; color-codes surgical phases locally on CPU WASM (~2.7–6.7 MB, &lt;300 ms).</span>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" id="enable-phase-btn" data-testid="enable-phase-btn">Detect Procedure &amp; Phases</button>
+        </div>
+      `;
+      this.phasePanelEl
+        .querySelector("#enable-phase-btn")!
+        .addEventListener("click", () => {
+          void this.runLocalPhaseDetection(videoCase);
+        });
+      return;
+    }
+
+    // Loading state
+    if (st.loading) {
+      this.phasePanelEl.innerHTML = `
+        <div class="phase-controls-row">
+          <span class="phase-status-pill phase-status-loading">
+            <span class="dot"></span> ${escapeHtml(st.loadingMessage ?? "Running phase recognition...")}
+          </span>
+        </div>
+      `;
+      return;
+    }
+
+    const procMeta = this.getProcedureMetaByKey(st.activeProcedureKey);
+    const chapters = this.getActiveChapters(videoCase.id);
+
+    // Status badge
+    let statusBadgeHtml: string;
+    if (st.error) {
+      statusBadgeHtml = `<span class="phase-status-pill phase-status-ood">Phase detection failed: ${escapeHtml(st.error)}</span>`;
+    } else if (st.manualOverride && procMeta) {
+      statusBadgeHtml = `<span class="phase-status-pill phase-status-ok"><span class="dot"></span> Manual: ${escapeHtml(procMeta.shortTitle)}</span>`;
+    } else if (st.detection?.isSupported && procMeta) {
+      const confPct = Math.round(st.detection.confidence * 100);
+      statusBadgeHtml = `<span class="phase-status-pill phase-status-ok"><span class="dot"></span> ${escapeHtml(procMeta.shortTitle)} (${confPct}%)</span>`;
+    } else {
+      const customLabel =
+        !isDemo && videoCase.procedure !== "local_video"
+          ? ` (${escapeHtml(formatProcedureLabel(videoCase.procedure))})`
+          : "";
+      const setLabelLink = !isDemo
+        ? ` <button type="button" class="link-btn" id="phase-set-label-btn">${videoCase.procedure === "local_video" ? "Set procedure label" : "Edit procedure label"}</button>`
+        : "";
+      statusBadgeHtml = `<span class="phase-status-pill phase-status-ood">Phase model not recognized${customLabel} — Keyword search active</span>${setLabelLink}`;
+    }
+
+    // Override dropdown
+    let selectHtml = "";
+    if (!isDemo) {
+      const options = [
+        `<option value="__auto__"${!st.manualOverride ? " selected" : ""}>Phase model: Auto-detect (6 supported)</option>`,
+        ...this.phaseMeta.procedures.map(
+          (p) =>
+            `<option value="${escapeHtml(p.key)}"${st.manualOverride && st.activeProcedureKey === p.key ? " selected" : ""}>Phase model: ${escapeHtml(p.title)}</option>`,
+        ),
+        `<option value="__off__">Phase model: Off (Search Only)</option>`,
+      ];
+      selectHtml = `<select class="phase-select" id="phase-proc-select" data-testid="phase-proc-select" aria-label="Phase recognition model override">${options.join("")}</select>`;
+    } else if (procMeta) {
+      selectHtml = `<button type="button" class="btn btn-ghost btn-sm" id="phase-hide-demo-btn">Hide Phases</button>`;
+    }
+
+    // Optional Complete Surgery Mode toggle (Soft-Viterbi, off by default)
+    let viterbiHtml = "";
+    if (procMeta && chapters.length > 0) {
+      const suggest = procMeta.viterbiRecommended && videoCase.durationSec > 1200;
+      viterbiHtml = `
+        <label class="phase-viterbi-toggle" title="Applies Soft-Viterbi phase ordering for complete start-to-finish surgeries. Keep off for short clips.">
+          <input type="checkbox" id="phase-viterbi-checkbox" data-testid="phase-viterbi-checkbox"${st.completeSurgeryMode ? " checked" : ""} />
+          <span>Complete Surgery Mode${suggest ? ' <em style="color: var(--ska-lime);">(recommended)</em>' : ""}</span>
+        </label>
+      `;
+    }
+
+    // Color-coded phase chapter bar
+    let barHtml = "";
+    let chipsHtml = "";
+    if (chapters.length > 0 && videoCase.durationSec > 0) {
+      const dur = videoCase.durationSec;
+      const segsHtml = chapters
+        .map((ch, idx) => {
+          const leftPct = Math.max(0, Math.min(100, (ch.startSec / dur) * 100));
+          const widthPct = Math.max(
+            0.35,
+            Math.min(100 - leftPct, ((ch.endSec - ch.startSec) / dur) * 100),
+          );
+          const color = ch.color ?? "#0090d0";
+          const dimmed =
+            st.filterPhaseKey && st.filterPhaseKey !== ch.phaseKey ? " dimmed" : "";
+          const tip = `${ch.phaseLabel} · ${formatTimestamp(ch.startSec)}–${formatTimestamp(ch.endSec)} (${Math.round(ch.confidence * 100)}%)`;
+          return `<button type="button" class="phase-seg${dimmed}" data-chapter-idx="${idx}" style="left:${leftPct.toFixed(3)}%; width:${widthPct.toFixed(3)}%; background:${escapeHtml(color)};" title="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}"></button>`;
+        })
+        .join("");
+
+      barHtml = `
+        <div class="phase-bar-header">
+          <span><strong>Surgical Phases</strong> <span id="phase-current-readout" class="phase-current-readout"></span></span>
+          <span class="phase-muted">Click any segment to jump · Click a phase below to filter hits</span>
+        </div>
+        <div class="phase-bar" id="phase-bar" data-testid="phase-bar">${segsHtml}</div>
+      `;
+
+      // Unique phases present in the video for clickable filter chips
+      const seen = new Map<string, PhaseChapter>();
+      for (const ch of chapters) {
+        if (!seen.has(ch.phaseKey)) seen.set(ch.phaseKey, ch);
+      }
+      const chipBtns = [
+        `<button type="button" class="phase-chip${st.filterPhaseKey === null ? " active" : ""}" data-phase-key="">All phases</button>`,
+        ...Array.from(seen.values()).map((ch) => {
+          const active = st.filterPhaseKey === ch.phaseKey ? " active" : "";
+          return `<button type="button" class="phase-chip${active}" data-phase-key="${escapeHtml(ch.phaseKey)}"><span class="phase-swatch" style="background:${escapeHtml(ch.color ?? "#0090d0")};"></span>${escapeHtml(ch.phaseLabel)}</button>`;
+        }),
+      ];
+      chipsHtml = `<div class="phase-chip-list" data-testid="phase-filter-chips">${chipBtns.join("")}</div>`;
+    }
+
+    this.phasePanelEl.innerHTML = `
+      <div class="phase-controls-row">
+        <div class="phase-controls-left">
+          ${statusBadgeHtml}
+          ${viterbiHtml}
+        </div>
+        <div class="phase-controls-right">
+          ${selectHtml}
+        </div>
+      </div>
+      ${barHtml}
+      ${chipsHtml}
+    `;
+
+    // Bind events
+    this.phasePanelEl
+      .querySelector("#phase-set-label-btn")
+      ?.addEventListener("click", () => {
+        const input = this.playerTitleEl.querySelector<HTMLInputElement>("#player-proc-input");
+        if (input) {
+          input.focus();
+          input.select();
+        }
+      });
+
+    this.phasePanelEl
+      .querySelector<HTMLSelectElement>("#phase-proc-select")
+      ?.addEventListener("change", (ev) => {
+        const val = (ev.target as HTMLSelectElement).value;
+        if (val === "__off__") {
+          st.enabled = false;
+          st.filterPhaseKey = null;
+          this.renderPhasePanel();
+          this.renderResults();
+        } else if (val === "__auto__") {
+          void this.runLocalPhaseDetection(videoCase);
+        } else {
+          void this.runLocalPhaseDetection(videoCase, val);
+        }
+      });
+
+    this.phasePanelEl
+      .querySelector("#phase-hide-demo-btn")
+      ?.addEventListener("click", () => {
+        st.enabled = false;
+        st.filterPhaseKey = null;
+        this.renderPhasePanel();
+        this.renderResults();
+      });
+
+    this.phasePanelEl
+      .querySelector<HTMLInputElement>("#phase-viterbi-checkbox")
+      ?.addEventListener("change", (ev) => {
+        st.completeSurgeryMode = (ev.target as HTMLInputElement).checked;
+        st.filterPhaseKey = null;
+        this.renderPhasePanel();
+        this.renderResults();
+      });
+
+    this.phasePanelEl
+      .querySelectorAll<HTMLButtonElement>(".phase-seg")
+      .forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const idx = Number(btn.dataset.chapterIdx);
+          const ch = chapters[idx];
+          if (ch) this.seekVideo(ch.startSec, false);
+        });
+      });
+
+    this.phasePanelEl
+      .querySelectorAll<HTMLButtonElement>(".phase-chip")
+      .forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const key = btn.dataset.phaseKey || null;
+          st.filterPhaseKey = st.filterPhaseKey === key ? null : key;
+          this.renderPhasePanel();
+          this.renderResults();
+        });
+      });
+
+    this.updateActivePhaseReadout();
+  }
+
+  private updateActivePhaseReadout(): void {
+    const readout = this.phasePanelEl.querySelector<HTMLElement>("#phase-current-readout");
+    if (!readout || !this.activeCaseId) return;
+    const chapters = this.getActiveChapters(this.activeCaseId);
+    if (chapters.length === 0) {
+      readout.textContent = "";
+      return;
+    }
+    const ch = findChapterAtTimestamp(chapters, this.videoEl.currentTime || 0);
+    if (ch) {
+      readout.innerHTML = `· <span class="phase-swatch" style="background:${escapeHtml(ch.color ?? "#0090d0")};"></span><span style="color: var(--text-primary);">${escapeHtml(ch.phaseLabel)}</span>`;
+    } else {
+      readout.textContent = "";
+    }
+  }
+
   // --- Privacy & AI Settings + Generated Synonym Pills ---
 
   private openPrivacyModal(): void {
@@ -2170,7 +2675,12 @@ export class SurgicalSearchApp {
       const activeParts: string[] = [];
       if (llmExpansionEnabled) activeParts.push("AI synonym expansion (Together AI ZDR)");
       if (telemetryEnabled) activeParts.push("anonymous query & score telemetry");
-      textHtml = `<span>Text-only features enabled: <strong>${activeParts.join(" + ")}</strong> (video never leaves your computer; no PHI).</span>`;
+      textHtml = `
+        <span class="privacy-disclosure-main">
+          <span class="no-phi-badge" data-testid="no-phi-badge">Do not enter PHI in search</span>
+          <span>Text-only features on: <strong>${activeParts.join(" + ")}</strong> (video never leaves your computer).</span>
+        </span>
+      `;
     } else {
       textHtml = `<span><strong>Strict local-only mode:</strong> neither video nor search text leaves your computer.</span>`;
     }
