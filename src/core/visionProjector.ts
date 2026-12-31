@@ -1,5 +1,5 @@
 import { fetchCachedBinary } from "./assets.ts";
-import { loadOrt, type OrtInferenceSession } from "./ortLoader.ts";
+import { loadOrt, runWasmExclusive, type OrtInferenceSession } from "./ortLoader.ts";
 import { poolOverTime } from "./pooling.ts";
 import type { AdapterMeta } from "./types.ts";
 
@@ -17,12 +17,16 @@ async function getAdapterVisionSession(
             meta.models.adapterVision.path,
             meta.models.adapterVision.bytes,
             (p) => onDownloadProgress?.(p.progress),
+            undefined,
+            meta.models.adapterVision.sha256,
           ),
           loadOrt(),
         ]);
-        return await ort.InferenceSession.create(bytes, {
-          executionProviders: ["wasm"],
-        });
+        return await runWasmExclusive(() =>
+          ort.InferenceSession.create(bytes, {
+            executionProviders: ["wasm"],
+          }),
+        );
       } catch (err) {
         adapterVisionSessionPromise = null;
         throw err;
@@ -76,11 +80,20 @@ export async function poolAndProjectVision(
     const end = Math.min(n, start + CHUNK);
     const count = end - start;
     const slice = pooled.subarray(start * meta.visionDim, end * meta.visionDim);
-    const res = await session.run({
-      [inName]: new ort.Tensor("float32", slice, [count, meta.visionDim]),
+    await runWasmExclusive(async () => {
+      const inTensor = new ort.Tensor("float32", slice, [count, meta.visionDim]);
+      try {
+        const res = await session.run({ [inName]: inTensor });
+        try {
+          const proj = res[outName].data as Float32Array;
+          out.set(proj, start * totalDim);
+        } finally {
+          for (const t of Object.values(res)) t.dispose?.();
+        }
+      } finally {
+        inTensor.dispose?.();
+      }
     });
-    const proj = res[outName].data as Float32Array;
-    out.set(proj, start * totalDim);
   }
 
   return out;

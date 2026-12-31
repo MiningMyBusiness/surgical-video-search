@@ -1,3 +1,5 @@
+import { findChapterAtTimestamp } from "./phaseMath.ts";
+import type { PhaseChapter } from "./phaseTypes.ts";
 import { mergedHits, scoreFrames, stripAroundHit } from "./search.ts";
 import type {
   AdapterMeta,
@@ -128,4 +130,77 @@ export function searchVideoCases(
     hits,
     timelines,
   };
+}
+
+/**
+ * Compute top-K NMS-merged hits restricted to frames inside a selected surgical phase
+ * on `videoCase`, using precomputed `CaseTimelineScores` (zero re-encoding/re-scoring).
+ */
+export function computePhaseFilteredHits(
+  videoCase: VideoCase,
+  timeline: CaseTimelineScores,
+  chapters: readonly PhaseChapter[],
+  phaseKey: string,
+  hitWindowSeconds = 5,
+  topK = 15,
+): SearchHit[] {
+  if (videoCase.frameCount === 0 || chapters.length === 0) return [];
+
+  const candidateLocalIdxs: number[] = [];
+  for (let i = 0; i < timeline.timestampsSec.length; i++) {
+    const ch = findChapterAtTimestamp(chapters, timeline.timestampsSec[i]);
+    if (ch && ch.phaseKey === phaseKey) {
+      candidateLocalIdxs.push(i);
+    }
+  }
+  if (candidateLocalIdxs.length === 0) return [];
+
+  const m = candidateLocalIdxs.length;
+  const subScores = new Float32Array(m);
+  const subVideoIds = new Array<string>(m).fill(videoCase.id);
+  const subSegIds = new Int32Array(m);
+  const subTimestamps = new Int32Array(m);
+
+  for (let k = 0; k < m; k++) {
+    const localIdx = candidateLocalIdxs[k];
+    subScores[k] = timeline.scores[localIdx];
+    subSegIds[k] = timeline.segmentIds[localIdx];
+    subTimestamps[k] = timeline.timestampsSec[localIdx];
+  }
+
+  const pickedSubRows = mergedHits(
+    subScores,
+    subVideoIds,
+    subSegIds,
+    subTimestamps,
+    topK,
+    hitWindowSeconds,
+  );
+
+  const fullVideoIds = new Array<string>(videoCase.frameCount).fill(videoCase.id);
+
+  return pickedSubRows.map((subRow, idx) => {
+    const localFrameIdx = candidateLocalIdxs[subRow];
+    const stripLocalIndices = stripAroundHit(
+      localFrameIdx,
+      fullVideoIds,
+      videoCase.segmentIds,
+      videoCase.timestampsSec,
+      [-2, 0, 2],
+    );
+    return {
+      rank: idx + 1,
+      caseId: videoCase.id,
+      caseTitle: videoCase.title,
+      procedure: videoCase.procedure,
+      source: videoCase.source,
+      localFrameIdx,
+      globalRowIdx: localFrameIdx,
+      timestampSec: timeline.timestampsSec[localFrameIdx],
+      segmentId: timeline.segmentIds[localFrameIdx],
+      score: timeline.scores[localFrameIdx],
+      confidence: timeline.confidences[localFrameIdx],
+      stripLocalIndices,
+    };
+  });
 }

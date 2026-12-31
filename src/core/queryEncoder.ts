@@ -1,10 +1,11 @@
 import { fetchCachedBinary } from "./assets.ts";
-import { loadOrt, type OrtInferenceSession } from "./ortLoader.ts";
+import { loadOrt, runWasmExclusive, type OrtInferenceSession } from "./ortLoader.ts";
 import { combineQueryVectors, parseQueryWordings, wordingWeights } from "./search.ts";
 import { WordPieceTokenizer } from "./tokenizer.ts";
 import type {
   AdapterMeta,
   EncoderStatusUpdate,
+  QueryEncodeOptions,
   QueryEncoder,
   QueryEncoding,
   StarterQuery,
@@ -70,28 +71,40 @@ export class LocalOnnxQueryEncoder implements QueryEncoder {
 
         const [vocab, medcptBytes, adapterBytes, ort] = await Promise.all([
           this.vocabLoader(),
-          fetchCachedBinary(medcptMeta.path, medcptMeta.bytes, (p) => {
-            medcptLoaded = p.loadedBytes;
-            const ratio = Math.min(1, (medcptLoaded + adapterLoaded) / totalBytes);
-            onStatus?.({
-              stage: "downloading",
-              message: p.fromCache
-                ? "Loading cached MedCPT text encoder..."
-                : `Downloading MedCPT text encoder (${Math.round((medcptLoaded + adapterLoaded) / 1e6)} / ${Math.round(totalBytes / 1e6)} MB)...`,
-              progress: ratio,
-            });
-          }),
-          fetchCachedBinary(adapterMeta.path, adapterMeta.bytes, (p) => {
-            adapterLoaded = p.loadedBytes;
-            const ratio = Math.min(1, (medcptLoaded + adapterLoaded) / totalBytes);
-            onStatus?.({
-              stage: "downloading",
-              message: p.fromCache
-                ? "Loading cached text adapter..."
-                : `Downloading MedCPT text encoder (${Math.round((medcptLoaded + adapterLoaded) / 1e6)} / ${Math.round(totalBytes / 1e6)} MB)...`,
-              progress: ratio,
-            });
-          }),
+          fetchCachedBinary(
+            medcptMeta.path,
+            medcptMeta.bytes,
+            (p) => {
+              medcptLoaded = p.loadedBytes;
+              const ratio = Math.min(1, (medcptLoaded + adapterLoaded) / totalBytes);
+              onStatus?.({
+                stage: "downloading",
+                message: p.fromCache
+                  ? "Loading cached MedCPT text encoder..."
+                  : `Downloading MedCPT text encoder (${Math.round((medcptLoaded + adapterLoaded) / 1e6)} / ${Math.round(totalBytes / 1e6)} MB)...`,
+                progress: ratio,
+              });
+            },
+            undefined,
+            medcptMeta.sha256,
+          ),
+          fetchCachedBinary(
+            adapterMeta.path,
+            adapterMeta.bytes,
+            (p) => {
+              adapterLoaded = p.loadedBytes;
+              const ratio = Math.min(1, (medcptLoaded + adapterLoaded) / totalBytes);
+              onStatus?.({
+                stage: "downloading",
+                message: p.fromCache
+                  ? "Loading cached text adapter..."
+                  : `Downloading MedCPT text encoder (${Math.round((medcptLoaded + adapterLoaded) / 1e6)} / ${Math.round(totalBytes / 1e6)} MB)...`,
+                progress: ratio,
+              });
+            },
+            undefined,
+            adapterMeta.sha256,
+          ),
           loadOrt(),
         ]);
 
@@ -107,14 +120,15 @@ export class LocalOnnxQueryEncoder implements QueryEncoder {
 
         // WASM SIMD guarantees exact parity across all browsers (even without WebGPU)
         // and runs a single text query in ~20-50 ms without WebGPU shader compilation delay.
-        const [medcptSession, adapterTextSession] = await Promise.all([
-          ort.InferenceSession.create(medcptBytes, {
+        const [medcptSession, adapterTextSession] = await runWasmExclusive(async () => {
+          const med = await ort.InferenceSession.create(medcptBytes, {
             executionProviders: ["wasm"],
-          }),
-          ort.InferenceSession.create(adapterBytes, {
+          });
+          const adp = await ort.InferenceSession.create(adapterBytes, {
             executionProviders: ["wasm"],
-          }),
-        ]);
+          });
+          return [med, adp] as const;
+        });
 
         this.medcptSession = medcptSession;
         this.adapterTextSession = adapterTextSession;
@@ -135,6 +149,7 @@ export class LocalOnnxQueryEncoder implements QueryEncoder {
   async encode(
     rawQuery: string,
     onStatus?: (update: EncoderStatusUpdate) => void,
+    options?: QueryEncodeOptions,
   ): Promise<QueryEncoding> {
     const t0 = performance.now();
     const wordings = parseQueryWordings(rawQuery);
@@ -172,6 +187,9 @@ export class LocalOnnxQueryEncoder implements QueryEncoder {
 
     // 3. Lazy-load MedCPT + adapter_text ONNX and run on-device
     await this.ensureModelsLoaded(onStatus);
+    if (options?.signal?.aborted) {
+      throw new DOMException("Search superseded by a newer query.", "AbortError");
+    }
     onStatus?.({
       stage: "encoding",
       message: `Encoding "${rawQuery.trim()}"...`,
@@ -179,33 +197,58 @@ export class LocalOnnxQueryEncoder implements QueryEncoder {
 
     const ort = await loadOrt();
     const batch = this.tokenizer!.encodeBatch(wordings);
-    const inputIdsTensor = new ort.Tensor("int64", batch.inputIds, [
-      batch.batchSize,
-      batch.seqLen,
-    ]);
-    const maskTensor = new ort.Tensor("int64", batch.attentionMask, [
-      batch.batchSize,
-      batch.seqLen,
-    ]);
+    const totalDim = this.meta.embedDimPerSeed * this.meta.numSeeds;
 
-    const medcptOut = await this.medcptSession!.run({
-      input_ids: inputIdsTensor,
-      attention_mask: maskTensor,
-    });
-    const clsTensor = medcptOut[this.medcptSession!.outputNames[0]];
-    const clsData = Float32Array.from(clsTensor.data as Float32Array);
+    const combined = await runWasmExclusive(async () => {
+      if (options?.signal?.aborted) {
+        throw new DOMException("Search superseded by a newer query.", "AbortError");
+      }
+      const inputIdsTensor = new ort.Tensor("int64", batch.inputIds, [
+        batch.batchSize,
+        batch.seqLen,
+      ]);
+      const maskTensor = new ort.Tensor("int64", batch.attentionMask, [
+        batch.batchSize,
+        batch.seqLen,
+      ]);
 
-    const adapterInName = this.adapterTextSession!.inputNames[0];
-    const adapterOutName = this.adapterTextSession!.outputNames[0];
-    const adapterOut = await this.adapterTextSession!.run({
-      [adapterInName]: new ort.Tensor("float32", clsData, [
+      let clsData: Float32Array;
+      try {
+        const medcptOut = await this.medcptSession!.run({
+          input_ids: inputIdsTensor,
+          attention_mask: maskTensor,
+        });
+        const clsTensor = medcptOut[this.medcptSession!.outputNames[0]];
+        try {
+          clsData = Float32Array.from(clsTensor.data as Float32Array);
+        } finally {
+          for (const t of Object.values(medcptOut)) t.dispose?.();
+        }
+      } finally {
+        inputIdsTensor.dispose?.();
+        maskTensor.dispose?.();
+      }
+
+      const adapterInName = this.adapterTextSession!.inputNames[0];
+      const adapterOutName = this.adapterTextSession!.outputNames[0];
+      const adapterInTensor = new ort.Tensor("float32", clsData, [
         batch.batchSize,
         this.meta.textDim,
-      ]),
+      ]);
+      try {
+        const adapterOut = await this.adapterTextSession!.run({
+          [adapterInName]: adapterInTensor,
+        });
+        try {
+          const textProj = adapterOut[adapterOutName].data as Float32Array;
+          return combineQueryVectors(textProj, weights, totalDim);
+        } finally {
+          for (const t of Object.values(adapterOut)) t.dispose?.();
+        }
+      } finally {
+        adapterInTensor.dispose?.();
+      }
     });
-    const textProj = adapterOut[adapterOutName].data as Float32Array;
-    const totalDim = this.meta.embedDimPerSeed * this.meta.numSeeds;
-    const combined = combineQueryVectors(textProj, weights, totalDim);
 
     this.queryCache.set(key, combined);
 

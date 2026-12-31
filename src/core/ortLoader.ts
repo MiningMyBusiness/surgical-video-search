@@ -37,6 +37,21 @@ export interface OrtModule {
 }
 
 let ortPromise: Promise<OrtModule> | null = null;
+let wasmQueue: Promise<void> = Promise.resolve();
+
+/**
+ * Serialize single-threaded asyncify ORT WASM session creation and `.run()` calls
+ * so overlapping main-thread tasks (background local video restoration, text query
+ * encoding, and surgical phase recognition) never trigger WASM re-entrancy errors.
+ */
+export function runWasmExclusive<T>(fn: () => Promise<T>): Promise<T> {
+  const next = wasmQueue.then(fn, fn);
+  wasmQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
 
 /**
  * Lazily load the vendored `ort.webgpu.bundle.min.mjs` from `public/vendor/`

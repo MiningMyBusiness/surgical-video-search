@@ -1,3 +1,4 @@
+import { COMMON_PROCEDURES } from "./benchmark.ts";
 import {
   getApiBaseUrl,
   isRemoteApiConfigured,
@@ -13,6 +14,43 @@ import type {
   SearchResult,
   VideoCase,
 } from "./types.ts";
+
+const KNOWN_TELEMETRY_PROCEDURES = new Set<string>([
+  "hysterectomy",
+  "inguinal_hernia",
+  "cholecystectomy",
+  "gastric_bypass",
+  "lung_resection",
+  "liver_resection",
+  "prostatectomy",
+  "local_video",
+  ...COMMON_PROCEDURES.map((p) => p.toLowerCase()),
+  ...COMMON_PROCEDURES.map((p) =>
+    p
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/^_+|_+$/g, ""),
+  ),
+]);
+
+/**
+ * Redact arbitrary custom procedure strings on local videos before sending telemetry
+ * so accidental case notes or identifiers in custom procedure fields never leave the browser.
+ */
+export function sanitizeTelemetryProcedure(
+  procedure: string,
+  source: "demo" | "local",
+): string {
+  const trimmed = procedure.trim();
+  if (!trimmed) return source === "local" ? "local_video" : "unknown";
+  if (source === "demo") return trimmed.slice(0, 64);
+  const lower = trimmed.toLowerCase();
+  const slug = lower.replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  if (KNOWN_TELEMETRY_PROCEDURES.has(lower) || KNOWN_TELEMETRY_PROCEDURES.has(slug)) {
+    return trimmed.slice(0, 64);
+  }
+  return "custom_local";
+}
 
 /**
  * Wraps LocalOnnxQueryEncoder with optional Together AI (ZDR) query expansion
@@ -44,16 +82,21 @@ export class ExpandingQueryEncoder implements QueryEncoder {
     return this.base.isTextModelLoaded();
   }
 
-  private async fetchVariants(rawQuery: string): Promise<string[]> {
+  private async fetchVariants(
+    rawQuery: string,
+    externalSignal?: AbortSignal,
+  ): Promise<string[]> {
     const key = rawQuery.trim().toLowerCase();
     const cached = this.expansionCache.get(key);
     if (cached) return cached;
 
     const apiBase = getApiBaseUrl();
-    if (!apiBase) return [];
+    if (!apiBase || externalSignal?.aborted) return [];
 
     const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 3500);
+    const onExternalAbort = () => controller.abort();
+    externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
+    const timeoutId = globalThis.setTimeout(() => controller.abort(), 3500);
     try {
       const res = await fetch(`${apiBase}/api/expand`, {
         method: "POST",
@@ -74,6 +117,7 @@ export class ExpandingQueryEncoder implements QueryEncoder {
       return [];
     } finally {
       clearTimeout(timeoutId);
+      externalSignal?.removeEventListener("abort", onExternalAbort);
     }
   }
 
@@ -93,7 +137,7 @@ export class ExpandingQueryEncoder implements QueryEncoder {
       !this.isStarterQuery(trimmed);
 
     if (!shouldExpand) {
-      const enc = await this.base.encode(trimmed, onStatus);
+      const enc = await this.base.encode(trimmed, onStatus, options);
       return { ...enc, usedLlmExpansion: false, llmVariants: [] };
     }
 
@@ -104,9 +148,12 @@ export class ExpandingQueryEncoder implements QueryEncoder {
       progress: 0.15,
     });
 
-    const variants = await this.fetchVariants(trimmed);
+    const variants = await this.fetchVariants(trimmed, options?.signal);
+    if (options?.signal?.aborted) {
+      throw new DOMException("Search superseded by a newer query.", "AbortError");
+    }
     if (variants.length === 0) {
-      const enc = await this.base.encode(trimmed, onStatus);
+      const enc = await this.base.encode(trimmed, onStatus, options);
       return {
         ...enc,
         usedLlmExpansion: false,
@@ -117,7 +164,7 @@ export class ExpandingQueryEncoder implements QueryEncoder {
 
     // Primary query receives 0.7 weight; generated clinical variants share 0.3
     const combinedQuery = [trimmed, ...variants].join("; ");
-    const enc = await this.base.encode(combinedQuery, onStatus);
+    const enc = await this.base.encode(combinedQuery, onStatus, options);
     return {
       ...enc,
       query: trimmed,
@@ -149,9 +196,16 @@ export function sendSearchTelemetry(
     hasDemo && hasLocal ? "mixed" : hasLocal ? "local" : "demo";
 
   const procedures = Array.from(
-    new Set(searchedCases.map((c) => c.procedure.trim()).filter(Boolean)),
+    new Set(
+      searchedCases
+        .map((c) => sanitizeTelemetryProcedure(c.procedure, c.source))
+        .filter(Boolean),
+    ),
   ).slice(0, 10);
-  const top1Procedure = result.hits[0]?.procedure ?? null;
+  const top1Hit = result.hits[0];
+  const top1Procedure = top1Hit
+    ? sanitizeTelemetryProcedure(top1Hit.procedure, top1Hit.source)
+    : null;
 
   const payload = {
     query: result.query,
@@ -198,7 +252,7 @@ export function sendClipFeedback(
     usedLlmExpansion: result.usedLlmExpansion,
     scope: hit.source,
     caseId: hit.source === "demo" ? hit.caseId : null,
-    procedure: hit.procedure,
+    procedure: sanitizeTelemetryProcedure(hit.procedure, hit.source),
     hitRank: hit.rank,
     timestampSec: hit.timestampSec,
     confidence: Number(hit.confidence.toFixed(5)),

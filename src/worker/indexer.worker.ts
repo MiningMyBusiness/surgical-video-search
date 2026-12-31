@@ -112,6 +112,9 @@ interface MediabunnyModule {
 }
 
 let cancelled = false;
+let cancelPosted = false;
+let inFallbackMode = false;
+let fallbackProcessing = false;
 let activeAbort: AbortController | null = null;
 let activeSession: OrtInferenceSession | null = null;
 let activeOrt: OrtModule | null = null;
@@ -161,6 +164,26 @@ function post(msg: WorkerOutMessage, transfer?: Transferable[]): void {
 
 function emitProgress(update: IndexingProgress): void {
   post({ type: "progress", update });
+}
+
+function postCancelledOnce(): void {
+  if (cancelPosted) return;
+  cancelPosted = true;
+  post({ type: "cancelled" });
+}
+
+async function cleanupWorkerSession(): Promise<void> {
+  inFallbackMode = false;
+  streamState = null;
+  const session = activeSession;
+  activeSession = null;
+  if (session) {
+    try {
+      await session.release();
+    } catch {
+      // ignore
+    }
+  }
 }
 
 async function encodeSpriteCanvas(
@@ -224,9 +247,17 @@ async function flushBatch(state: StreamState): Promise<void> {
   const inName = activeSession.inputNames[0];
   const outName = activeSession.outputNames[0];
   const tensor = new activeOrt.Tensor("float32", inputSlice, [count, 3, size, size]);
-  const outputs = await activeSession.run({ [inName]: tensor });
-  const features = outputs[outName].data as Float32Array;
-  state.fp16Chunks.push(encodeFloat16Array(features));
+  try {
+    const outputs = await activeSession.run({ [inName]: tensor });
+    try {
+      const features = outputs[outName].data as Float32Array;
+      state.fp16Chunks.push(encodeFloat16Array(features));
+    } finally {
+      for (const t of Object.values(outputs)) t.dispose?.();
+    }
+  } finally {
+    tensor.dispose?.();
+  }
   state.batchFill = 0;
 }
 
@@ -327,16 +358,7 @@ async function finalizeStream(state: StreamState): Promise<void> {
   const timestampsSec = Int32Array.from(state.timestamps);
   const segmentIds = new Int32Array(totalFrames); // single continuous video -> segment 0
 
-  if (activeSession) {
-    try {
-      await activeSession.release();
-    } catch {
-      // ignore
-    }
-    activeSession = null;
-  }
-
-  streamState = null;
+  await cleanupWorkerSession();
 
   post(
     {
@@ -450,6 +472,7 @@ async function initChestSession(
       });
     },
     activeAbort.signal,
+    chestMeta.sha256,
   );
 
   if (cancelled) throw new Error("__CANCELLED__");
@@ -480,11 +503,24 @@ async function initChestSession(
   const checkData = makeChestCheckTensor(meta.imageSize);
   const inName = activeSession.inputNames[0];
   const outName = activeSession.outputNames[0];
-  const checkOut = await activeSession.run({
-    [inName]: new ort.Tensor("float32", checkData, [1, 3, meta.imageSize, meta.imageSize]),
-  });
-  const actual = checkOut[outName].data as Float32Array;
-  const selfTestCosine = cosineSimilarity(actual, meta.chestCheckExpected);
+  const checkTensor = new ort.Tensor("float32", checkData, [
+    1,
+    3,
+    meta.imageSize,
+    meta.imageSize,
+  ]);
+  let selfTestCosine = 0;
+  try {
+    const checkOut = await activeSession.run({ [inName]: checkTensor });
+    try {
+      const actual = checkOut[outName].data as Float32Array;
+      selfTestCosine = cosineSimilarity(actual, meta.chestCheckExpected);
+    } finally {
+      for (const t of Object.values(checkOut)) t.dispose?.();
+    }
+  } finally {
+    checkTensor.dispose?.();
+  }
 
   if (!(selfTestCosine > 0.999)) {
     throw new Error(
@@ -501,6 +537,9 @@ async function runIndexing(
   durationLimitSec?: number,
 ): Promise<void> {
   cancelled = false;
+  cancelPosted = false;
+  inFallbackMode = false;
+  fallbackProcessing = false;
   activeMeta = meta;
 
   try {
@@ -624,21 +663,19 @@ async function runIndexing(
         "HTML5 fallback",
         "HTML5 Video",
       );
+      inFallbackMode = true;
+      if (cancelled) {
+        await cleanupWorkerSession();
+        postCancelledOnce();
+        return;
+      }
       post({ type: "need-player-fallback", reason });
     }
   } catch (err) {
-    if (activeSession) {
-      try {
-        await activeSession.release();
-      } catch {
-        // ignore
-      }
-      activeSession = null;
-    }
-    streamState = null;
+    await cleanupWorkerSession();
 
     if (cancelled || (err instanceof Error && err.message === "__CANCELLED__")) {
-      post({ type: "cancelled" });
+      postCancelledOnce();
       return;
     }
     post({
@@ -654,6 +691,10 @@ self.onmessage = async (event: MessageEvent<WorkerInMessage>) => {
   if (msg.type === "cancel") {
     cancelled = true;
     activeAbort?.abort();
+    if (inFallbackMode && !fallbackProcessing) {
+      await cleanupWorkerSession();
+      postCancelledOnce();
+    }
     return;
   }
 
@@ -663,21 +704,24 @@ self.onmessage = async (event: MessageEvent<WorkerInMessage>) => {
   }
 
   if (msg.type === "fallback-abort") {
-    if (activeSession) {
-      try {
-        await activeSession.release();
-      } catch {
-        // ignore
-      }
-      activeSession = null;
+    await cleanupWorkerSession();
+    if (cancelled) {
+      postCancelledOnce();
+    } else {
+      post({ type: "error", message: msg.reason });
     }
-    streamState = null;
-    post({ type: "error", message: msg.reason });
     return;
   }
 
   if (msg.type === "fallback-frame") {
-    if (cancelled || !streamState) return;
+    if (cancelled || !streamState) {
+      if (cancelled) {
+        await cleanupWorkerSession();
+        postCancelledOnce();
+      }
+      return;
+    }
+    fallbackProcessing = true;
     try {
       streamState.width = msg.width;
       streamState.height = msg.height;
@@ -691,6 +735,12 @@ self.onmessage = async (event: MessageEvent<WorkerInMessage>) => {
         msg.height,
         null,
       );
+
+      if (cancelled) {
+        await cleanupWorkerSession();
+        postCancelledOnce();
+        return;
+      }
 
       if (msg.processedSec % 4 === 0 || msg.processedSec === msg.totalSec) {
         const elapsed = Math.max(
@@ -715,26 +765,47 @@ self.onmessage = async (event: MessageEvent<WorkerInMessage>) => {
       }
       post({ type: "fallback-ready" });
     } catch (err) {
-      post({
-        type: "error",
-        message: err instanceof Error ? err.message : String(err),
-      });
+      await cleanupWorkerSession();
+      if (cancelled) {
+        postCancelledOnce();
+      } else {
+        post({
+          type: "error",
+          message: err instanceof Error ? err.message : String(err),
+        });
+      }
+    } finally {
+      fallbackProcessing = false;
     }
     return;
   }
 
   if (msg.type === "fallback-finish") {
-    if (cancelled || !streamState || !activeMeta) return;
+    if (cancelled || !streamState || !activeMeta) {
+      if (cancelled) {
+        await cleanupWorkerSession();
+        postCancelledOnce();
+      }
+      return;
+    }
+    fallbackProcessing = true;
     try {
       if (streamState.validFrames === 0) {
         throw new Error("No non-black frames were extracted from this video.");
       }
       await finalizeStream(streamState);
     } catch (err) {
-      post({
-        type: "error",
-        message: err instanceof Error ? err.message : String(err),
-      });
+      await cleanupWorkerSession();
+      if (cancelled) {
+        postCancelledOnce();
+      } else {
+        post({
+          type: "error",
+          message: err instanceof Error ? err.message : String(err),
+        });
+      }
+    } finally {
+      fallbackProcessing = false;
     }
   }
 };
