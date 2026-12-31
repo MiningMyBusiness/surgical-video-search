@@ -1,0 +1,1588 @@
+{
+  "version": "v2-stageB-6procs",
+  "binSeconds": 3,
+  "maxSegmentGapSeconds": 12.0,
+  "minSegmentSeconds": 9,
+  "minSegmentBins": 3,
+  "visionDim": 1536,
+  "procedureClassifier": {
+    "path": "models/procedure_cls.onnx",
+    "bytes": 2728446,
+    "sha256": "4be32995ee9bc2f8789c773a2ea9774866eb7d976d5b6fe845e95537918e18da",
+    "seeds": 3,
+    "otherClassIndex": 6,
+    "oodThreshold": 0.952589,
+    "labels": [
+      "cholecystectomy",
+      "hysterectomy",
+      "gastric_bypass",
+      "lung_resection",
+      "liver_resection",
+      "prostatectomy",
+      "other"
+    ]
+  },
+  "procedures": [
+    {
+      "id": 0,
+      "key": "cholecystectomy",
+      "title": "Laparoscopic Cholecystectomy",
+      "shortTitle": "Cholecystectomy",
+      "stage": "A",
+      "model": {
+        "path": "models/phase_cholecystectomy.onnx",
+        "bytes": 3951947,
+        "sha256": "a987d9e4d91ae90cad70ddf621b5f9e8d45c8b39fc1e0f521f05d8d6f5c0dd3b",
+        "seeds": 3,
+        "rfRadiusBins": 62,
+        "rfWindowSeconds": 375
+      },
+      "phases": [
+        {
+          "id": 0,
+          "key": "preparation",
+          "label": "Preparation",
+          "color": "#3b82f6"
+        },
+        {
+          "id": 1,
+          "key": "carlot-triangle-dissection",
+          "label": "Carlot triangle dissection",
+          "color": "#10b981"
+        },
+        {
+          "id": 2,
+          "key": "clipping-and-cutting",
+          "label": "Clipping and cutting",
+          "color": "#f59e0b"
+        },
+        {
+          "id": 3,
+          "key": "gallbladder-dissection",
+          "label": "Gallbladder dissection",
+          "color": "#ef4444"
+        },
+        {
+          "id": 4,
+          "key": "gallbladder-packaging",
+          "label": "Gallbladder packaging",
+          "color": "#8b5cf6"
+        },
+        {
+          "id": 5,
+          "key": "cleaning-and-coagulation",
+          "label": "Cleaning and coagulation",
+          "color": "#06b6d4"
+        },
+        {
+          "id": 6,
+          "key": "gallbladder-extraction",
+          "label": "Gallbladder extraction",
+          "color": "#ec4899"
+        }
+      ],
+      "viterbiRecommended": true,
+      "viterbi": {
+        "weight": 0.5,
+        "logTrans": [
+          [
+            -0.02969,
+            -3.67284,
+            -7.16935,
+            -7.16935,
+            -7.16935,
+            -7.16935,
+            -7.16935
+          ],
+          [
+            -9.16272,
+            -0.00431,
+            -5.57921,
+            -9.16272,
+            -9.16272,
+            -9.16272,
+            -9.16272
+          ],
+          [
+            -7.5999,
+            -7.5999,
+            -0.02073,
+            -4.01638,
+            -7.5999,
+            -7.5999,
+            -7.5999
+          ],
+          [
+            -8.81269,
+            -8.81269,
+            -8.81269,
+            -0.00373,
+            -6.24775,
+            -6.73325,
+            -8.81269
+          ],
+          [
+            -6.81454,
+            -6.81454,
+            -6.81454,
+            -6.81454,
+            -0.0449,
+            -3.59567,
+            -4.41665
+          ],
+          [
+            -7.57456,
+            -7.57456,
+            -7.57456,
+            -7.57456,
+            -5.96512,
+            -0.01813,
+            -4.31646
+          ],
+          [
+            -7.01392,
+            -7.01392,
+            -7.01392,
+            -7.01392,
+            -7.01392,
+            -7.01392,
+            -0.00541
+          ]
+        ],
+        "logStart": [
+          -0.76726,
+          -2.12823,
+          -2.48491,
+          -2.48491,
+          -2.48491,
+          -2.48491,
+          -2.48491
+        ],
+        "logEnd": [
+          -2.48491,
+          -2.48491,
+          -2.48491,
+          -2.48491,
+          -2.48491,
+          -2.48491,
+          -0.69315
+        ]
+      }
+    },
+    {
+      "id": 1,
+      "key": "hysterectomy",
+      "title": "Hysterectomy",
+      "shortTitle": "Hysterectomy",
+      "stage": "A",
+      "model": {
+        "path": "models/phase_hysterectomy.onnx",
+        "bytes": 3951947,
+        "sha256": "10ef5612ad4dbd58a1baeb1e4fa37b08891e102b89f58a2f4b713b96a342adca",
+        "seeds": 3,
+        "rfRadiusBins": 62,
+        "rfWindowSeconds": 375
+      },
+      "phases": [
+        {
+          "id": 0,
+          "key": "preparation",
+          "label": "Preparation",
+          "color": "#3b82f6"
+        },
+        {
+          "id": 1,
+          "key": "dividing_ligament",
+          "label": "Dividing ligament",
+          "color": "#10b981"
+        },
+        {
+          "id": 2,
+          "key": "dividing_uterine_vessels",
+          "label": "Dividing uterine vessels",
+          "color": "#f59e0b"
+        },
+        {
+          "id": 3,
+          "key": "transecting_vagina",
+          "label": "Transecting vagina",
+          "color": "#ef4444"
+        },
+        {
+          "id": 4,
+          "key": "specimen_removal",
+          "label": "Specimen removal",
+          "color": "#8b5cf6"
+        },
+        {
+          "id": 5,
+          "key": "suturing_cuff",
+          "label": "Suturing cuff",
+          "color": "#06b6d4"
+        },
+        {
+          "id": 6,
+          "key": "washing",
+          "label": "Washing",
+          "color": "#ec4899"
+        }
+      ],
+      "viterbiRecommended": true,
+      "viterbi": {
+        "weight": 0.5,
+        "logTrans": [
+          [
+            -0.05275,
+            -3.45395,
+            -5.53339,
+            -5.53339,
+            -5.53339,
+            -5.53339,
+            -5.53339
+          ],
+          [
+            -8.35749,
+            -0.00518,
+            -5.52428,
+            -8.35749,
+            -8.35749,
+            -8.35749,
+            -8.35749
+          ],
+          [
+            -8.07652,
+            -5.99707,
+            -0.00717,
+            -5.67862,
+            -8.07652,
+            -8.07652,
+            -8.07652
+          ],
+          [
+            -7.55433,
+            -7.55433,
+            -7.55433,
+            -0.00842,
+            -5.60842,
+            -7.55433,
+            -5.9449
+          ],
+          [
+            -4.61512,
+            -4.61512,
+            -4.61512,
+            -4.61512,
+            -0.10426,
+            -3.92197,
+            -3.22883
+          ],
+          [
+            -7.71423,
+            -7.71423,
+            -7.71423,
+            -7.71423,
+            -7.71423,
+            -0.00492,
+            -5.92247
+          ],
+          [
+            -7.10906,
+            -7.10906,
+            -7.10906,
+            -7.10906,
+            -6.41592,
+            -5.3173,
+            -0.00986
+          ]
+        ],
+        "logStart": [
+          -1.18181,
+          -1.66561,
+          -2.29422,
+          -2.29422,
+          -2.29422,
+          -2.29422,
+          -2.29422
+        ],
+        "logEnd": [
+          -2.29422,
+          -2.29422,
+          -2.29422,
+          -2.29422,
+          -1.66561,
+          -1.83468,
+          -1.39473
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "key": "gastric_bypass",
+      "title": "Roux-en-Y Gastric Bypass",
+      "shortTitle": "Gastric Bypass",
+      "stage": "A",
+      "model": {
+        "path": "models/phase_gastric_bypass.onnx",
+        "bytes": 3955439,
+        "sha256": "9ed2c90f12e6ca1a008b8448fcc1851949659b2599ec7b7689dce352ab04b83a",
+        "seeds": 3,
+        "rfRadiusBins": 62,
+        "rfWindowSeconds": 375
+      },
+      "phases": [
+        {
+          "id": 0,
+          "key": "preparation",
+          "label": "Preparation",
+          "color": "#3b82f6"
+        },
+        {
+          "id": 1,
+          "key": "gastric_pouch_creation",
+          "label": "Gastric pouch creation",
+          "color": "#10b981"
+        },
+        {
+          "id": 2,
+          "key": "omentum_division",
+          "label": "Omentum division",
+          "color": "#f59e0b"
+        },
+        {
+          "id": 3,
+          "key": "gastrojejunal_anastomosis",
+          "label": "Gastrojejunal anastomosis",
+          "color": "#ef4444"
+        },
+        {
+          "id": 4,
+          "key": "anastomosis_test",
+          "label": "Anastomosis test",
+          "color": "#8b5cf6"
+        },
+        {
+          "id": 5,
+          "key": "jejunal_separation",
+          "label": "Jejunal separation",
+          "color": "#06b6d4"
+        },
+        {
+          "id": 6,
+          "key": "closure_petersen_space",
+          "label": "Closure petersen space",
+          "color": "#ec4899"
+        },
+        {
+          "id": 7,
+          "key": "jejunojejunal_anastomosis",
+          "label": "Jejunojejunal anastomosis",
+          "color": "#84cc16"
+        },
+        {
+          "id": 8,
+          "key": "closure_mesenteric_defect",
+          "label": "Closure mesenteric defect",
+          "color": "#f97316"
+        },
+        {
+          "id": 9,
+          "key": "cleaning_coagulation",
+          "label": "Cleaning coagulation",
+          "color": "#14b8a6"
+        },
+        {
+          "id": 10,
+          "key": "disassembling",
+          "label": "Disassembling",
+          "color": "#6366f1"
+        },
+        {
+          "id": 11,
+          "key": "other_intervention",
+          "label": "Other intervention",
+          "color": "#eab308"
+        },
+        {
+          "id": 12,
+          "key": "out_of_body",
+          "label": "Out of body",
+          "color": "#64748b"
+        }
+      ],
+      "viterbiRecommended": true,
+      "viterbi": {
+        "weight": 0.5,
+        "logTrans": [
+          [
+            -0.03045,
+            -4.63473,
+            -7.56147,
+            -8.66008,
+            -8.66008,
+            -8.66008,
+            -8.66008,
+            -8.66008,
+            -8.66008,
+            -7.96693,
+            -8.66008,
+            -7.56147,
+            -4.03511
+          ],
+          [
+            -10.12142,
+            -0.00403,
+            -6.5105,
+            -6.82558,
+            -10.12142,
+            -10.12142,
+            -10.12142,
+            -10.12142,
+            -10.12142,
+            -8.17551,
+            -10.12142,
+            -10.12142,
+            -7.0769
+          ],
+          [
+            -7.14256,
+            -6.85488,
+            -0.01621,
+            -4.50351,
+            -8.24118,
+            -8.24118,
+            -8.24118,
+            -8.24118,
+            -8.24118,
+            -8.24118,
+            -8.24118,
+            -8.24118,
+            -6.85488
+          ],
+          [
+            -10.18214,
+            -9.48899,
+            -9.08353,
+            -0.0047,
+            -7.69723,
+            -7.18641,
+            -8.39038,
+            -6.62679,
+            -10.18214,
+            -8.39038,
+            -9.08353,
+            -9.48899,
+            -6.68563
+          ],
+          [
+            -7.93487,
+            -7.93487,
+            -7.93487,
+            -7.24172,
+            -0.02759,
+            -7.24172,
+            -5.0445,
+            -5.85543,
+            -6.83626,
+            -5.0445,
+            -5.29581,
+            -7.24172,
+            -6.14311
+          ],
+          [
+            -8.04527,
+            -8.04527,
+            -8.04527,
+            -7.35212,
+            -4.23861,
+            -0.02664,
+            -6.94666,
+            -5.33722,
+            -8.04527,
+            -5.84804,
+            -8.04527,
+            -8.04527,
+            -7.35212
+          ],
+          [
+            -8.37402,
+            -8.37402,
+            -8.37402,
+            -8.37402,
+            -6.98772,
+            -6.76458,
+            -0.01254,
+            -5.28297,
+            -6.29457,
+            -6.76458,
+            -7.68087,
+            -8.37402,
+            -7.2754
+          ],
+          [
+            -10.12459,
+            -10.12459,
+            -10.12459,
+            -10.12459,
+            -9.02598,
+            -6.46103,
+            -8.17868,
+            -0.0045,
+            -6.82875,
+            -8.73829,
+            -9.02598,
+            -10.12459,
+            -6.94654
+          ],
+          [
+            -8.60612,
+            -7.91297,
+            -8.60612,
+            -7.91297,
+            -7.50751,
+            -6.99668,
+            -6.52668,
+            -7.21983,
+            -0.01122,
+            -5.77291,
+            -6.99668,
+            -8.60612,
+            -6.12121
+          ],
+          [
+            -7.28207,
+            -6.87661,
+            -6.87661,
+            -7.28207,
+            -5.67264,
+            -7.28207,
+            -7.28207,
+            -5.89578,
+            -7.28207,
+            -0.02507,
+            -4.60792,
+            -7.28207,
+            -6.02931
+          ],
+          [
+            -8.09621,
+            -8.09621,
+            -8.09621,
+            -8.09621,
+            -8.09621,
+            -8.09621,
+            -8.09621,
+            -8.09621,
+            -7.40306,
+            -8.09621,
+            -0.01845,
+            -8.09621,
+            -4.22501
+          ],
+          [
+            -6.20926,
+            -6.20926,
+            -7.30787,
+            -7.30787,
+            -7.30787,
+            -7.30787,
+            -6.61473,
+            -6.61473,
+            -7.30787,
+            -7.30787,
+            -7.30787,
+            -0.01282,
+            -6.61473
+          ],
+          [
+            -3.15572,
+            -4.46506,
+            -6.15146,
+            -4.3936,
+            -6.66228,
+            -7.06775,
+            -6.3746,
+            -4.76516,
+            -5.56367,
+            -6.3746,
+            -4.5028,
+            -6.3746,
+            -0.10456
+          ]
+        ],
+        "logStart": [
+          -1.31065,
+          -2.38352,
+          -3.01157,
+          -3.01157,
+          -3.12726,
+          -3.12726,
+          -3.12726,
+          -3.01157,
+          -3.12726,
+          -3.12726,
+          -3.12726,
+          -3.12726,
+          -1.69487
+        ],
+        "logEnd": [
+          -3.12726,
+          -3.12726,
+          -3.12726,
+          -3.12726,
+          -3.12726,
+          -3.12726,
+          -3.12726,
+          -3.12726,
+          -3.01157,
+          -2.90789,
+          -1.37233,
+          -3.12726,
+          -1.39377
+        ]
+      }
+    },
+    {
+      "id": 3,
+      "key": "lung_resection",
+      "title": "Thoracoscopic Lung Segment Resection",
+      "shortTitle": "Lung Resection",
+      "stage": "A",
+      "model": {
+        "path": "models/phase_lung_resection.onnx",
+        "bytes": 3951947,
+        "sha256": "3d59d393303f30066382db829f92c89013dfa8dcc03fb695d0dd6a799976b647",
+        "seeds": 3,
+        "rfRadiusBins": 62,
+        "rfWindowSeconds": 375
+      },
+      "phases": [
+        {
+          "id": 0,
+          "key": "fissure_dissection",
+          "label": "Fissure dissection",
+          "color": "#3b82f6"
+        },
+        {
+          "id": 1,
+          "key": "vein_dissection",
+          "label": "Vein dissection",
+          "color": "#10b981"
+        },
+        {
+          "id": 2,
+          "key": "artery_dissection",
+          "label": "Artery dissection",
+          "color": "#f59e0b"
+        },
+        {
+          "id": 3,
+          "key": "bronchus_dissection",
+          "label": "Bronchus dissection",
+          "color": "#ef4444"
+        },
+        {
+          "id": 4,
+          "key": "lymph_node_dissection",
+          "label": "Lymph node dissection",
+          "color": "#8b5cf6"
+        },
+        {
+          "id": 5,
+          "key": "segment_resection",
+          "label": "Segment resection",
+          "color": "#06b6d4"
+        },
+        {
+          "id": 6,
+          "key": "other",
+          "label": "Other",
+          "color": "#64748b"
+        }
+      ],
+      "viterbiRecommended": false,
+      "viterbi": {
+        "weight": 0.5,
+        "logTrans": [
+          [
+            -0.0381,
+            -5.91836,
+            -5.86957,
+            -6.51619,
+            -4.87104,
+            -8.91409,
+            -3.79012
+          ],
+          [
+            -6.23686,
+            -0.03534,
+            -5.48309,
+            -6.70686,
+            -6.70686,
+            -8.3163,
+            -3.65286
+          ],
+          [
+            -7.00866,
+            -6.09237,
+            -0.03464,
+            -6.02783,
+            -5.58154,
+            -8.80042,
+            -3.70667
+          ],
+          [
+            -8.72518,
+            -7.11574,
+            -6.32729,
+            -0.03605,
+            -5.78074,
+            -8.72518,
+            -3.52669
+          ],
+          [
+            -6.66641,
+            -6.82056,
+            -5.72195,
+            -6.04737,
+            -0.03479,
+            -8.61232,
+            -3.64948
+          ],
+          [
+            -6.79487,
+            -8.18116,
+            -8.18116,
+            -8.18116,
+            -8.18116,
+            -0.01409,
+            -4.44349
+          ],
+          [
+            -4.38865,
+            -5.31123,
+            -4.80252,
+            -4.71182,
+            -5.42246,
+            -5.82206,
+            -0.04283
+          ]
+        ],
+        "logStart": [
+          -1.63868,
+          -2.52323,
+          -2.52323,
+          -2.52323,
+          -2.52323,
+          -2.52323,
+          -0.90446
+        ],
+        "logEnd": [
+          -2.52323,
+          -2.52323,
+          -2.52323,
+          -2.41943,
+          -2.16032,
+          -1.6849,
+          -0.99513
+        ]
+      }
+    },
+    {
+      "id": 4,
+      "key": "liver_resection",
+      "title": "Laparoscopic Liver Resection",
+      "shortTitle": "Liver Resection",
+      "stage": "A",
+      "model": {
+        "path": "models/phase_liver_resection.onnx",
+        "bytes": 3950783,
+        "sha256": "ee963efc7263f206b115614e26ac0739e5be9b8844915b4567f993052ff0631f",
+        "seeds": 3,
+        "rfRadiusBins": 62,
+        "rfWindowSeconds": 375
+      },
+      "phases": [
+        {
+          "id": 0,
+          "key": "preparing",
+          "label": "Preparing",
+          "color": "#3b82f6"
+        },
+        {
+          "id": 1,
+          "key": "tourniquet_tightening",
+          "label": "Tourniquet tightening",
+          "color": "#10b981"
+        },
+        {
+          "id": 2,
+          "key": "liver_transection",
+          "label": "Liver transection",
+          "color": "#f59e0b"
+        },
+        {
+          "id": 3,
+          "key": "tourniquet_release",
+          "label": "Tourniquet release",
+          "color": "#ef4444"
+        },
+        {
+          "id": 4,
+          "key": "postprocessing",
+          "label": "Postprocessing",
+          "color": "#8b5cf6"
+        }
+      ],
+      "viterbiRecommended": true,
+      "viterbi": {
+        "weight": 0.5,
+        "logTrans": [
+          [
+            -0.02435,
+            -3.80728,
+            -7.3908,
+            -7.3908,
+            -7.3908
+          ],
+          [
+            -5.30827,
+            -0.21452,
+            -1.72475,
+            -5.30827,
+            -5.30827
+          ],
+          [
+            -9.36358,
+            -9.36358,
+            -0.00335,
+            -5.78006,
+            -9.36358
+          ],
+          [
+            -4.90527,
+            -4.90527,
+            -4.90527,
+            -0.34093,
+            -1.32176
+          ],
+          [
+            -7.31455,
+            -7.31455,
+            -7.31455,
+            -7.31455,
+            -0.00267
+          ]
+        ],
+        "logStart": [
+          -0.59784,
+          -2.1848,
+          -2.1848,
+          -2.1848,
+          -2.1848
+        ],
+        "logEnd": [
+          -2.1848,
+          -2.1848,
+          -2.1848,
+          -2.1848,
+          -0.59784
+        ]
+      }
+    },
+    {
+      "id": 5,
+      "key": "prostatectomy",
+      "title": "Robotic Radical Prostatectomy",
+      "shortTitle": "Prostatectomy",
+      "stage": "B",
+      "model": {
+        "path": "models/phase_prostatectomy.onnx",
+        "bytes": 3954275,
+        "sha256": "84e9bcc9e8f14004f6bdacc44cb57ee66a6a099dbf6d0e7dafa68a0cff71282a",
+        "seeds": 3,
+        "rfRadiusBins": 62,
+        "rfWindowSeconds": 375
+      },
+      "phases": [
+        {
+          "id": 0,
+          "key": "Idle",
+          "label": "Idle",
+          "color": "#64748b"
+        },
+        {
+          "id": 1,
+          "key": "Left pelvic isolated lymphadenectomy",
+          "label": "Left pelvic isolated lymphadenectomy",
+          "color": "#10b981"
+        },
+        {
+          "id": 2,
+          "key": "Right pelvic isolated lymphadenectomy",
+          "label": "Right pelvic isolated lymphadenectomy",
+          "color": "#f59e0b"
+        },
+        {
+          "id": 3,
+          "key": "Developing the Space of Retzius",
+          "label": "Developing the Space of Retzius",
+          "color": "#ef4444"
+        },
+        {
+          "id": 4,
+          "key": "Ligation of the deep dorsal venous complex",
+          "label": "Ligation of the deep dorsal venous complex",
+          "color": "#8b5cf6"
+        },
+        {
+          "id": 5,
+          "key": "Bladder neck identification and transection",
+          "label": "Bladder neck identification and transection",
+          "color": "#06b6d4"
+        },
+        {
+          "id": 6,
+          "key": "Seminal vesicle dissection",
+          "label": "Seminal vesicle dissection",
+          "color": "#ec4899"
+        },
+        {
+          "id": 7,
+          "key": "Development of the plane between the prostate and rectum",
+          "label": "Development of the plane between the prostate and rectum",
+          "color": "#84cc16"
+        },
+        {
+          "id": 8,
+          "key": "Prostatic pedicle control",
+          "label": "Prostatic pedicle control",
+          "color": "#f97316"
+        },
+        {
+          "id": 9,
+          "key": "Severing of the prostate from the urethra",
+          "label": "Severing of the prostate from the urethra",
+          "color": "#14b8a6"
+        },
+        {
+          "id": 10,
+          "key": "Bladder neck reconstruction",
+          "label": "Bladder neck reconstruction",
+          "color": "#6366f1"
+        }
+      ],
+      "viterbiRecommended": false,
+      "viterbi": {
+        "weight": 0.5,
+        "logTrans": [
+          [
+            -0.08495,
+            -4.90812,
+            -5.07517,
+            -4.56435,
+            -5.04532,
+            -5.23948,
+            -4.8828,
+            -6.08677,
+            -4.52863,
+            -5.62724,
+            -3.84429
+          ],
+          [
+            -3.94511,
+            -0.02358,
+            -7.7293,
+            -7.7293,
+            -7.7293,
+            -7.7293,
+            -7.7293,
+            -7.7293,
+            -7.7293,
+            -7.7293,
+            -7.7293
+          ],
+          [
+            -4.03811,
+            -7.50384,
+            -0.02341,
+            -6.81069,
+            -7.50384,
+            -7.50384,
+            -7.50384,
+            -7.50384,
+            -7.50384,
+            -7.50384,
+            -7.50384
+          ],
+          [
+            -3.45451,
+            -7.47986,
+            -7.47986,
+            -0.03737,
+            -7.47986,
+            -7.47986,
+            -7.47986,
+            -7.47986,
+            -7.47986,
+            -7.47986,
+            -7.47986
+          ],
+          [
+            -3.03145,
+            -6.52796,
+            -6.52796,
+            -6.52796,
+            -0.06493,
+            -5.83481,
+            -6.52796,
+            -6.52796,
+            -6.52796,
+            -6.52796,
+            -6.52796
+          ],
+          [
+            -3.79722,
+            -7.05531,
+            -7.05531,
+            -7.05531,
+            -7.05531,
+            -0.03334,
+            -5.66902,
+            -7.05531,
+            -7.05531,
+            -7.05531,
+            -7.05531
+          ],
+          [
+            -3.60005,
+            -7.28893,
+            -7.28893,
+            -7.28893,
+            -7.28893,
+            -7.28893,
+            -0.03758,
+            -5.90263,
+            -6.19032,
+            -7.28893,
+            -7.28893
+          ],
+          [
+            -3.56053,
+            -5.95842,
+            -5.95842,
+            -5.95842,
+            -5.95842,
+            -5.95842,
+            -5.26528,
+            -0.07232,
+            -4.01251,
+            -5.95842,
+            -5.95842
+          ],
+          [
+            -2.60269,
+            -6.69703,
+            -6.69703,
+            -6.69703,
+            -6.69703,
+            -6.69703,
+            -6.00389,
+            -5.31074,
+            -0.0958,
+            -6.00389,
+            -6.69703
+          ],
+          [
+            -3.40993,
+            -6.35437,
+            -6.35437,
+            -6.35437,
+            -6.35437,
+            -6.35437,
+            -6.35437,
+            -6.35437,
+            -5.66122,
+            -0.05175,
+            -6.35437
+          ],
+          [
+            -2.77204,
+            -7.49942,
+            -7.49942,
+            -7.49942,
+            -7.49942,
+            -7.49942,
+            -7.49942,
+            -7.49942,
+            -7.49942,
+            -7.49942,
+            -0.0699
+          ]
+        ],
+        "logStart": [
+          -2.26069,
+          -1.50542,
+          -2.59205,
+          -2.59205,
+          -2.59205,
+          -2.59205,
+          -2.59205,
+          -2.59205,
+          -2.59205,
+          -2.59205,
+          -2.59205
+        ],
+        "logEnd": [
+          -1.50542,
+          -2.59205,
+          -2.59205,
+          -2.59205,
+          -2.59205,
+          -2.59205,
+          -2.59205,
+          -2.59205,
+          -2.26069,
+          -2.59205,
+          -2.59205
+        ]
+      }
+    }
+  ],
+  "demoCases": {
+    "hyst_01": {
+      "caseId": "hyst_01",
+      "groundTruthProcedure": "hysterectomy",
+      "detectedProcedure": "hysterectomy",
+      "confidence": 0.9911,
+      "procedureProbs": {
+        "cholecystectomy": 0.0008,
+        "hysterectomy": 0.9911,
+        "gastric_bypass": 0.0006,
+        "lung_resection": 0.0012,
+        "liver_resection": 0.0006,
+        "prostatectomy": 0.0007,
+        "other": 0.005
+      },
+      "chaptersDefault": [
+        {
+          "phaseId": 5,
+          "phaseKey": "suturing_cuff",
+          "phaseLabel": "Suturing cuff",
+          "startSec": 0.0,
+          "endSec": 9.0,
+          "confidence": 0.5089
+        },
+        {
+          "phaseId": 4,
+          "phaseKey": "specimen_removal",
+          "phaseLabel": "Specimen removal",
+          "startSec": 9.0,
+          "endSec": 123.0,
+          "confidence": 0.6188
+        },
+        {
+          "phaseId": 1,
+          "phaseKey": "dividing_ligament",
+          "phaseLabel": "Dividing ligament",
+          "startSec": 123.0,
+          "endSec": 141.0,
+          "confidence": 0.3339
+        },
+        {
+          "phaseId": 0,
+          "phaseKey": "preparation",
+          "phaseLabel": "Preparation",
+          "startSec": 141.0,
+          "endSec": 240.0,
+          "confidence": 0.4307
+        },
+        {
+          "phaseId": 5,
+          "phaseKey": "suturing_cuff",
+          "phaseLabel": "Suturing cuff",
+          "startSec": 240.0,
+          "endSec": 276.0,
+          "confidence": 0.4564
+        },
+        {
+          "phaseId": 4,
+          "phaseKey": "specimen_removal",
+          "phaseLabel": "Specimen removal",
+          "startSec": 276.0,
+          "endSec": 291.0,
+          "confidence": 0.4216
+        },
+        {
+          "phaseId": 5,
+          "phaseKey": "suturing_cuff",
+          "phaseLabel": "Suturing cuff",
+          "startSec": 291.0,
+          "endSec": 309.0,
+          "confidence": 0.4628
+        },
+        {
+          "phaseId": 4,
+          "phaseKey": "specimen_removal",
+          "phaseLabel": "Specimen removal",
+          "startSec": 309.0,
+          "endSec": 399.0,
+          "confidence": 0.6251
+        },
+        {
+          "phaseId": 5,
+          "phaseKey": "suturing_cuff",
+          "phaseLabel": "Suturing cuff",
+          "startSec": 399.0,
+          "endSec": 480.0,
+          "confidence": 0.6486
+        },
+        {
+          "phaseId": 5,
+          "phaseKey": "suturing_cuff",
+          "phaseLabel": "Suturing cuff",
+          "startSec": 480.0,
+          "endSec": 627.0,
+          "confidence": 0.6791
+        },
+        {
+          "phaseId": 6,
+          "phaseKey": "washing",
+          "phaseLabel": "Washing",
+          "startSec": 627.0,
+          "endSec": 711.0,
+          "confidence": 0.6895
+        }
+      ],
+      "chaptersCompleteSurgery": [
+        {
+          "phaseId": 4,
+          "phaseKey": "specimen_removal",
+          "phaseLabel": "Specimen removal",
+          "startSec": 0.0,
+          "endSec": 129.0,
+          "confidence": 0.587
+        },
+        {
+          "phaseId": 0,
+          "phaseKey": "preparation",
+          "phaseLabel": "Preparation",
+          "startSec": 129.0,
+          "endSec": 240.0,
+          "confidence": 0.4157
+        },
+        {
+          "phaseId": 4,
+          "phaseKey": "specimen_removal",
+          "phaseLabel": "Specimen removal",
+          "startSec": 240.0,
+          "endSec": 396.0,
+          "confidence": 0.5321
+        },
+        {
+          "phaseId": 5,
+          "phaseKey": "suturing_cuff",
+          "phaseLabel": "Suturing cuff",
+          "startSec": 396.0,
+          "endSec": 480.0,
+          "confidence": 0.6428
+        },
+        {
+          "phaseId": 5,
+          "phaseKey": "suturing_cuff",
+          "phaseLabel": "Suturing cuff",
+          "startSec": 480.0,
+          "endSec": 627.0,
+          "confidence": 0.6791
+        },
+        {
+          "phaseId": 6,
+          "phaseKey": "washing",
+          "phaseLabel": "Washing",
+          "startSec": 627.0,
+          "endSec": 711.0,
+          "confidence": 0.6895
+        }
+      ]
+    },
+    "hyst_02": {
+      "caseId": "hyst_02",
+      "groundTruthProcedure": "hysterectomy",
+      "detectedProcedure": "hysterectomy",
+      "confidence": 0.9988,
+      "procedureProbs": {
+        "cholecystectomy": 0.0001,
+        "hysterectomy": 0.9988,
+        "gastric_bypass": 0.0002,
+        "lung_resection": 0.0001,
+        "liver_resection": 0.0003,
+        "prostatectomy": 0.0002,
+        "other": 0.0003
+      },
+      "chaptersDefault": [
+        {
+          "phaseId": 4,
+          "phaseKey": "specimen_removal",
+          "phaseLabel": "Specimen removal",
+          "startSec": 0.0,
+          "endSec": 72.0,
+          "confidence": 0.7049
+        },
+        {
+          "phaseId": 5,
+          "phaseKey": "suturing_cuff",
+          "phaseLabel": "Suturing cuff",
+          "startSec": 72.0,
+          "endSec": 240.0,
+          "confidence": 0.7451
+        },
+        {
+          "phaseId": 5,
+          "phaseKey": "suturing_cuff",
+          "phaseLabel": "Suturing cuff",
+          "startSec": 240.0,
+          "endSec": 384.0,
+          "confidence": 0.8946
+        },
+        {
+          "phaseId": 4,
+          "phaseKey": "specimen_removal",
+          "phaseLabel": "Specimen removal",
+          "startSec": 384.0,
+          "endSec": 480.0,
+          "confidence": 0.8086
+        },
+        {
+          "phaseId": 4,
+          "phaseKey": "specimen_removal",
+          "phaseLabel": "Specimen removal",
+          "startSec": 480.0,
+          "endSec": 699.0,
+          "confidence": 0.7354
+        }
+      ],
+      "chaptersCompleteSurgery": [
+        {
+          "phaseId": 4,
+          "phaseKey": "specimen_removal",
+          "phaseLabel": "Specimen removal",
+          "startSec": 0.0,
+          "endSec": 69.0,
+          "confidence": 0.7208
+        },
+        {
+          "phaseId": 5,
+          "phaseKey": "suturing_cuff",
+          "phaseLabel": "Suturing cuff",
+          "startSec": 69.0,
+          "endSec": 240.0,
+          "confidence": 0.7379
+        },
+        {
+          "phaseId": 5,
+          "phaseKey": "suturing_cuff",
+          "phaseLabel": "Suturing cuff",
+          "startSec": 240.0,
+          "endSec": 384.0,
+          "confidence": 0.8946
+        },
+        {
+          "phaseId": 4,
+          "phaseKey": "specimen_removal",
+          "phaseLabel": "Specimen removal",
+          "startSec": 384.0,
+          "endSec": 480.0,
+          "confidence": 0.8086
+        },
+        {
+          "phaseId": 4,
+          "phaseKey": "specimen_removal",
+          "phaseLabel": "Specimen removal",
+          "startSec": 480.0,
+          "endSec": 699.0,
+          "confidence": 0.7354
+        }
+      ]
+    },
+    "hyst_03": {
+      "caseId": "hyst_03",
+      "groundTruthProcedure": "hysterectomy",
+      "detectedProcedure": "hysterectomy",
+      "confidence": 0.9915,
+      "procedureProbs": {
+        "cholecystectomy": 0.0005,
+        "hysterectomy": 0.9915,
+        "gastric_bypass": 0.0002,
+        "lung_resection": 0.0004,
+        "liver_resection": 0.0008,
+        "prostatectomy": 0.0008,
+        "other": 0.0058
+      },
+      "chaptersDefault": [
+        {
+          "phaseId": 5,
+          "phaseKey": "suturing_cuff",
+          "phaseLabel": "Suturing cuff",
+          "startSec": 0.0,
+          "endSec": 72.0,
+          "confidence": 0.4101
+        },
+        {
+          "phaseId": 4,
+          "phaseKey": "specimen_removal",
+          "phaseLabel": "Specimen removal",
+          "startSec": 72.0,
+          "endSec": 240.0,
+          "confidence": 0.4195
+        },
+        {
+          "phaseId": 6,
+          "phaseKey": "washing",
+          "phaseLabel": "Washing",
+          "startSec": 240.0,
+          "endSec": 318.0,
+          "confidence": 0.6244
+        },
+        {
+          "phaseId": 4,
+          "phaseKey": "specimen_removal",
+          "phaseLabel": "Specimen removal",
+          "startSec": 318.0,
+          "endSec": 390.0,
+          "confidence": 0.5301
+        },
+        {
+          "phaseId": 6,
+          "phaseKey": "washing",
+          "phaseLabel": "Washing",
+          "startSec": 390.0,
+          "endSec": 480.0,
+          "confidence": 0.4213
+        },
+        {
+          "phaseId": 5,
+          "phaseKey": "suturing_cuff",
+          "phaseLabel": "Suturing cuff",
+          "startSec": 480.0,
+          "endSec": 570.0,
+          "confidence": 0.6978
+        },
+        {
+          "phaseId": 4,
+          "phaseKey": "specimen_removal",
+          "phaseLabel": "Specimen removal",
+          "startSec": 570.0,
+          "endSec": 600.0,
+          "confidence": 0.6428
+        },
+        {
+          "phaseId": 6,
+          "phaseKey": "washing",
+          "phaseLabel": "Washing",
+          "startSec": 600.0,
+          "endSec": 699.0,
+          "confidence": 0.5735
+        }
+      ],
+      "chaptersCompleteSurgery": [
+        {
+          "phaseId": 5,
+          "phaseKey": "suturing_cuff",
+          "phaseLabel": "Suturing cuff",
+          "startSec": 0.0,
+          "endSec": 78.0,
+          "confidence": 0.4083
+        },
+        {
+          "phaseId": 4,
+          "phaseKey": "specimen_removal",
+          "phaseLabel": "Specimen removal",
+          "startSec": 78.0,
+          "endSec": 240.0,
+          "confidence": 0.4204
+        },
+        {
+          "phaseId": 6,
+          "phaseKey": "washing",
+          "phaseLabel": "Washing",
+          "startSec": 240.0,
+          "endSec": 318.0,
+          "confidence": 0.6244
+        },
+        {
+          "phaseId": 4,
+          "phaseKey": "specimen_removal",
+          "phaseLabel": "Specimen removal",
+          "startSec": 318.0,
+          "endSec": 390.0,
+          "confidence": 0.5301
+        },
+        {
+          "phaseId": 6,
+          "phaseKey": "washing",
+          "phaseLabel": "Washing",
+          "startSec": 390.0,
+          "endSec": 480.0,
+          "confidence": 0.4213
+        },
+        {
+          "phaseId": 5,
+          "phaseKey": "suturing_cuff",
+          "phaseLabel": "Suturing cuff",
+          "startSec": 480.0,
+          "endSec": 570.0,
+          "confidence": 0.6978
+        },
+        {
+          "phaseId": 4,
+          "phaseKey": "specimen_removal",
+          "phaseLabel": "Specimen removal",
+          "startSec": 570.0,
+          "endSec": 600.0,
+          "confidence": 0.6428
+        },
+        {
+          "phaseId": 6,
+          "phaseKey": "washing",
+          "phaseLabel": "Washing",
+          "startSec": 600.0,
+          "endSec": 699.0,
+          "confidence": 0.5735
+        }
+      ]
+    },
+    "hernia_01": {
+      "caseId": "hernia_01",
+      "groundTruthProcedure": "inguinal_hernia",
+      "detectedProcedure": "other",
+      "confidence": 0.0004,
+      "procedureProbs": {
+        "cholecystectomy": 0.0001,
+        "hysterectomy": 0.0004,
+        "gastric_bypass": 0.0001,
+        "lung_resection": 0.0001,
+        "liver_resection": 0.0003,
+        "prostatectomy": 0.0002,
+        "other": 0.9988
+      },
+      "chaptersDefault": [],
+      "chaptersCompleteSurgery": []
+    },
+    "hernia_02": {
+      "caseId": "hernia_02",
+      "groundTruthProcedure": "inguinal_hernia",
+      "detectedProcedure": "other",
+      "confidence": 0.0021,
+      "procedureProbs": {
+        "cholecystectomy": 0.0002,
+        "hysterectomy": 0.0021,
+        "gastric_bypass": 0.0003,
+        "lung_resection": 0.0008,
+        "liver_resection": 0.0002,
+        "prostatectomy": 0.0004,
+        "other": 0.9959
+      },
+      "chaptersDefault": [],
+      "chaptersCompleteSurgery": []
+    }
+  }
+}

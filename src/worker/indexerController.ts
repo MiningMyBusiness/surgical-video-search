@@ -1,5 +1,7 @@
 import { recordDeviceBenchmark } from "../core/benchmark.ts";
-import { decodeFloat16Buffer } from "../core/float16.ts";
+import { decodeFloat16Buffer, encodeFloat16Array } from "../core/float16.ts";
+import { binFeatures3s } from "../core/phaseMath.ts";
+import type { Binned3sSegment, StoredBinned3sSegment } from "../core/phaseTypes.ts";
 import type { AdapterMeta, IndexingProgress, LocalSpriteChunk, VideoCase } from "../core/types.ts";
 import { poolAndProjectVision } from "../core/visionProjector.ts";
 import {
@@ -16,6 +18,40 @@ export interface IndexedVideoResult {
   fromStoredIndex: boolean;
   selfTestCosine?: number;
   gpuName?: string;
+}
+
+function serializeBinned3s(segments: readonly Binned3sSegment[]): StoredBinned3sSegment[] {
+  return segments.map((seg) => {
+    const fp16 = encodeFloat16Array(seg.features);
+    return {
+      segmentId: seg.segmentId,
+      t0Sec: seg.t0Sec,
+      timestampsSec: seg.timestampsSec.buffer.slice(
+        seg.timestampsSec.byteOffset,
+        seg.timestampsSec.byteOffset + seg.timestampsSec.byteLength,
+      ) as ArrayBuffer,
+      validMask: seg.validMask.buffer.slice(
+        seg.validMask.byteOffset,
+        seg.validMask.byteOffset + seg.validMask.byteLength,
+      ) as ArrayBuffer,
+      featuresFp16: fp16.buffer.slice(
+        fp16.byteOffset,
+        fp16.byteOffset + fp16.byteLength,
+      ) as ArrayBuffer,
+      T: seg.T,
+    };
+  });
+}
+
+function deserializeBinned3s(stored: readonly StoredBinned3sSegment[]): Binned3sSegment[] {
+  return stored.map((seg) => ({
+    segmentId: seg.segmentId,
+    t0Sec: seg.t0Sec,
+    timestampsSec: new Int32Array(seg.timestampsSec.slice(0)),
+    validMask: new Uint8Array(seg.validMask.slice(0)),
+    features: decodeFloat16Buffer(seg.featuresFp16),
+    T: seg.T,
+  }));
 }
 
 /** Hydrate a StoredLocalVideo from IndexedDB into a searchable VideoCase (runs 9s pooling + adapter_vision.onnx). */
@@ -36,6 +72,15 @@ export async function hydrateStoredLocalVideo(
     timestampsSec,
     meta,
   );
+
+  const binned3s =
+    record.binned3s && record.binned3s.length > 0
+      ? deserializeBinned3s(record.binned3s)
+      : binFeatures3s(rawFeatures, timestampsSec, segmentIds, {
+          dim: meta.visionDim,
+          binSeconds: 3,
+          maxSegmentGapSeconds: 12,
+        });
 
   const localSprites: LocalSpriteChunk[] = record.spriteChunks.map((chunk) => ({
     objectUrl: URL.createObjectURL(chunk.blob),
@@ -60,6 +105,7 @@ export async function hydrateStoredLocalVideo(
     timestampsSec,
     segmentIds,
     visionProj,
+    binned3s,
     localSprites,
     localMeta: {
       fingerprint: record.fingerprint,
@@ -304,6 +350,16 @@ export class LocalVideoIndexer {
       }
     }
 
+    // Compute compact 3-second binned chest features (~3.7 MB FP16/hr) for instant opt-in phase/procedure detection
+    const rawFeaturesF32 = decodeFloat16Buffer(workerResult.rawFeaturesFp16);
+    const tsInt32 = new Int32Array(workerResult.timestampsSec);
+    const segInt32 = new Int32Array(workerResult.segmentIds);
+    const binned3sSegments = binFeatures3s(rawFeaturesF32, tsInt32, segInt32, {
+      dim: meta.visionDim,
+      binSeconds: 3,
+      maxSegmentGapSeconds: 12,
+    });
+
     // 3. Build record and persist to IndexedDB ONLY if user explicitly opted in
     const id = `local_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
     const record: StoredLocalVideo = {
@@ -324,6 +380,7 @@ export class LocalVideoIndexer {
       timestampsSec: workerResult.timestampsSec,
       segmentIds: workerResult.segmentIds,
       rawFeaturesFp16: workerResult.rawFeaturesFp16,
+      binned3s: serializeBinned3s(binned3sSegments),
       spriteChunks: workerResult.spriteChunks,
       fileHandle: persistIndex ? options?.fileHandle : undefined,
       createdAt: Date.now(),

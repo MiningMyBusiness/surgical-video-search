@@ -1,0 +1,39 @@
+Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0)
+
+Copyright (c) 2026 SKA Labs / Kiran Bhattacharyya
+
+This work is licensed under the Creative Commons Attribution-NonCommercial-ShareAlike 4.0
+International License (CC BY-NC-SA 4.0).
+
+To view a copy of this license, visit:
+  https://creativecommons.org/licenses/by-nc-sa/4.0/
+or view the full legal code at:
+  https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode
+
+Summary of License Terms:
+
+You are free to:
+  - Share — copy and redistribute the material in any medium or format
+  - Adapt — remix, transform, and build upon the material
+
+Under the following terms:
+  - Attribution — You must give appropriate credit to SKA Labs and Kiran Bhattacharyya
+    (https://www.ska-labs.com), provide a link to the license, and indicate if changes
+    were made. You may do so in any reasonable manner, but not in any way that suggests
+    the licensor endorses you or your use.
+  - NonCommercial — You may not use the material for commercial purposes.
+  - ShareAlike — If you remix, transform, or build upon the material, you must distribute
+    your contributions under the same license as the original.
+  - No additional restrictions — You may not apply legal terms or technological measures
+    that legally restrict others from doing anything the license permits.
+
+Third-Party Notices:
+  - Demo surgical video clips and sprites are sourced from
+    PhysicalAI-Robotics-Open-H-Embodiment (NVIDIA / CMR Surgical) and remain licensed
+    under Creative Commons Attribution 4.0 International (CC BY 4.0).
+  - Vendored third-party libraries in public/vendor/ (such as onnxruntime-web and
+    mediabunny) remain subject to their respective open-source licenses.
+
+Disclaimer:
+  This software is provided "as is", without warranty of any kind, express or implied.
+  It is a research prototype and is not cleared for clinical diagnosis or patient care.

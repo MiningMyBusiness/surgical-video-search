@@ -1,6 +1,9 @@
+import type { StoredBinned3sSegment } from "../core/phaseTypes.ts";
+
 /**
  * Persistent IndexedDB store for locally indexed surgical videos.
- * Stores raw 1536-d FP16 `chest` features (~11 MB/hr), timestamps, segment IDs,
+ * Stores raw 1536-d FP16 `chest` features (~11 MB/hr), 3-second binned FP16 features
+ * (~3.7 MB/hr for instant procedure & phase detection), timestamps, segment IDs,
  * chunked 160x90 WebP sprite sheets, and optional FileSystemFileHandle references.
  */
 
@@ -32,6 +35,7 @@ export interface StoredLocalVideo {
   timestampsSec: ArrayBuffer;
   segmentIds: ArrayBuffer;
   rawFeaturesFp16: ArrayBuffer;
+  binned3s?: StoredBinned3sSegment[];
   spriteChunks: StoredSpriteChunk[];
   fileHandle?: FileSystemFileHandleLike;
   createdAt: number;

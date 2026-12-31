@@ -38,6 +38,8 @@ npm run test:e2e
 
 GitHub Actions (`.github/workflows/deploy-pages.yml`) automatically tests, builds with `.env.production`, and deploys `dist/` to GitHub Pages on pushes to `main`. Large binary model weights (`models/*.onnx`) and demo media (`demo/*`) are fetched directly from the public Hugging Face Dataset repo with Cache API persistence and strict CSP allowlisting (`https://huggingface.co`, `https://*.hf.co`, `https://*.huggingface.co`).
 
-## Attribution & Research Notice
+## Attribution, License & Research Notice
 
-Demo surgical video clips are sourced from [PhysicalAI-Robotics-Open-H-Embodiment](https://huggingface.co/datasets/nvidia/PhysicalAI-Robotics-Open-H-Embodiment) (NVIDIA / CMR Surgical), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). This software is a research prototype and is not cleared for clinical diagnosis or patient care.
+- **License:** This project is licensed under the [Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International License (CC BY-NC-SA 4.0)](LICENSE) — Copyright © 2026 SKA Labs / Kiran Bhattacharyya.
+- **Demo Clips:** Sourced from [PhysicalAI-Robotics-Open-H-Embodiment](https://huggingface.co/datasets/nvidia/PhysicalAI-Robotics-Open-H-Embodiment) (NVIDIA / CMR Surgical), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- **Research Notice:** This software is a research prototype and is not cleared for clinical diagnosis or patient care.
