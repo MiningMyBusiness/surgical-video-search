@@ -138,9 +138,10 @@ interface StreamState {
   durationSec: number;
   codec: string;
   method: "WebCodecs" | "HTML5 Video";
-  // Reusable full-frame scratch canvas
+  // Reusable full-frame scratch canvas & resized RGB buffer (zero per-frame heap churn)
   fullCanvas: OffscreenCanvas | null;
   fullCtx: OffscreenCanvasRenderingContext2D | null;
+  rgbScratch: Uint8ClampedArray;
   // Reusable chunked sprite sheet canvas
   spriteCanvas: OffscreenCanvas;
   spriteCtx: OffscreenCanvasRenderingContext2D;
@@ -275,7 +276,7 @@ async function ingestFrameRgba(
   }
 
   const size = state.meta.imageSize;
-  const rgb = resizeBicubic(rgba, width, height, size);
+  const rgb = resizeBicubic(rgba, width, height, size, state.rgbScratch);
   normalizeRgbToChw(
     rgb,
     size,
@@ -422,6 +423,7 @@ function createStreamState(
     method,
     fullCanvas: null,
     fullCtx: null,
+    rgbScratch: new Uint8ClampedArray(meta.imageSize * meta.imageSize * 3),
     spriteCanvas,
     spriteCtx,
     spriteChunkStart: 0,

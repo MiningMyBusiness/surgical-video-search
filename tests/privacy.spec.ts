@@ -10,6 +10,13 @@ test.describe("Zero-Upload Privacy & Offline Audit", () => {
       timeout: 20_000,
     });
 
+    // If a reused dev server has VITE_API_BASE_URL configured, click the inline Opt-Out button first
+    const inlineOptOut = page.locator('[data-testid="inline-opt-out-btn"]');
+    if (await inlineOptOut.isVisible()) {
+      await inlineOptOut.click();
+      await expect(page.locator('[data-testid="local-only-badge"]')).toBeVisible();
+    }
+
     // Cut all network connectivity and verify 0 outbound requests occur during search
     await context.setOffline(true);
 
@@ -33,5 +40,51 @@ test.describe("Zero-Upload Privacy & Offline Audit", () => {
       (u) => !u.includes("/demo/cases/"),
     );
     expect(nonDemoMediaRequests).toEqual([]);
+  });
+
+  test("surfaces privacy disclosure bar beside search input and persists strict local-only opt-out", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await expect(page.locator('[data-testid="demo-case-list"] .case-item')).toHaveCount(5, {
+      timeout: 20_000,
+    });
+
+    const disclosureBar = page.locator('[data-testid="privacy-disclosure-bar"]');
+    await expect(disclosureBar).toBeVisible();
+
+    const inlineOptOut = page.locator('[data-testid="inline-opt-out-btn"]');
+    if (await inlineOptOut.isVisible()) {
+      await inlineOptOut.click();
+      await expect(page.locator('[data-testid="local-only-badge"]')).toBeVisible();
+      const storedAfterOut = await page.evaluate(() =>
+        JSON.parse(localStorage.getItem("svs_privacy_settings_v1") ?? "null"),
+      );
+      expect(storedAfterOut).toEqual({
+        llmExpansionEnabled: false,
+        telemetryEnabled: false,
+      });
+
+      // Verify one-click opt-back-in also updates UI & storage immediately
+      await page.locator('[data-testid="inline-opt-in-btn"]').click();
+      await expect(page.locator('[data-testid="inline-opt-out-btn"]')).toBeVisible();
+      const storedAfterIn = await page.evaluate(() =>
+        JSON.parse(localStorage.getItem("svs_privacy_settings_v1") ?? "null"),
+      );
+      expect(storedAfterIn).toEqual({
+        llmExpansionEnabled: true,
+        telemetryEnabled: true,
+      });
+    } else {
+      await expect(page.locator('[data-testid="local-only-badge"]')).toBeVisible();
+      await page.locator('[data-testid="inline-privacy-btn"]').click();
+      await expect(page.locator('[data-testid="privacy-modal"]')).toBeVisible();
+      // When remote API is unconfigured, modal toggles must accurately reflect disabled/unchecked state
+      await expect(page.locator('[data-testid="toggle-llm-expansion"]')).toBeDisabled();
+      await expect(page.locator('[data-testid="toggle-llm-expansion"]')).not.toBeChecked();
+      await expect(page.locator('[data-testid="toggle-telemetry"]')).toBeDisabled();
+      await expect(page.locator('[data-testid="toggle-telemetry"]')).not.toBeChecked();
+      await page.locator("#save-privacy-done-btn").click();
+    }
   });
 });

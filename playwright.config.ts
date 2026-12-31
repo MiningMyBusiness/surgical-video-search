@@ -30,5 +30,10 @@ export default defineConfig({
     url: "http://127.0.0.1:4173",
     reuseExistingServer: !process.env.CI,
     timeout: 30_000,
+    env: {
+      ...process.env,
+      // Default automated E2E runs to local-only so tests never pollute production D1 or burn Together AI quota
+      VITE_API_BASE_URL: process.env.VITE_API_BASE_URL ?? "",
+    },
   },
 });

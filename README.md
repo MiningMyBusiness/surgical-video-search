@@ -11,7 +11,7 @@ A 100% static, client-side web application for natural language search over surg
 
 | Environment | File | `VITE_ASSET_BASE_URL` | `VITE_API_BASE_URL` |
 |---|---|---|---|
-| Local Development | `.env.development` | `/media` (reads from `public/media/` symlink) | *(empty — strict local-only during dev/E2E; override in `.env.development.local`)* |
+| Local Development | `.env.development` | `/media` (reads from `public/media/` symlink) | Deployed Cloudflare Worker URL (overridden to empty during Playwright E2E runs) |
 | GitHub Pages Production | `.env.production` | `https://huggingface.co/datasets/kdb6df/surgical-video-search-assets/resolve/main/v2` | Deployed Cloudflare Worker URL (optional) |
 
 ## Development & Testing

@@ -1123,30 +1123,22 @@ export class SurgicalSearchApp {
       this.privacyModalEl.classList.add("hidden");
     });
     this.toggleLlmEl.addEventListener("change", () => {
-      this.privacySettings = {
+      this.setPrivacySettings({
         ...this.privacySettings,
         llmExpansionEnabled: this.toggleLlmEl.checked,
-      };
-      savePrivacySettings(this.privacySettings);
-      this.updatePrivacyDisclosureUI();
+      });
     });
     this.toggleTelemetryEl.addEventListener("change", () => {
-      this.privacySettings = {
+      this.setPrivacySettings({
         ...this.privacySettings,
         telemetryEnabled: this.toggleTelemetryEl.checked,
-      };
-      savePrivacySettings(this.privacySettings);
-      this.updatePrivacyDisclosureUI();
+      });
     });
     this.root.querySelector("#opt-out-all-btn")!.addEventListener("click", () => {
-      this.privacySettings = {
+      this.setPrivacySettings({
         llmExpansionEnabled: false,
         telemetryEnabled: false,
-      };
-      this.toggleLlmEl.checked = false;
-      this.toggleTelemetryEl.checked = false;
-      savePrivacySettings(this.privacySettings);
-      this.updatePrivacyDisclosureUI();
+      });
     });
 
     // Contact / About SKA Labs modal
@@ -2810,12 +2802,22 @@ export class SurgicalSearchApp {
   // --- Privacy & AI Settings + Generated Synonym Pills ---
 
   private openPrivacyModal(): void {
-    this.toggleLlmEl.checked = this.privacySettings.llmExpansionEnabled;
-    this.toggleTelemetryEl.checked = this.privacySettings.telemetryEnabled;
-    if (!isRemoteApiConfigured()) {
+    const configured = isRemoteApiConfigured();
+    this.toggleLlmEl.disabled = !configured;
+    this.toggleTelemetryEl.disabled = !configured;
+    this.toggleLlmEl.checked = configured && this.privacySettings.llmExpansionEnabled;
+    this.toggleTelemetryEl.checked = configured && this.privacySettings.telemetryEnabled;
+
+    const optOutAllBtn =
+      this.privacyModalEl.querySelector<HTMLButtonElement>("#opt-out-all-btn");
+    if (optOutAllBtn) {
+      optOutAllBtn.disabled = !configured;
+    }
+
+    if (!configured) {
       this.privacyApiNoticeEl.innerHTML = `
         <div class="notice-box warn">
-          <strong>Worker endpoint not configured yet:</strong> Set <code>VITE_API_BASE_URL</code> to your deployed Cloudflare Worker URL to activate Together AI expansion and telemetry. Until then, all search runs 100% locally.
+          <strong>Remote Worker endpoint not configured in this build:</strong> Both AI query expansion and telemetry are inactive. All search runs 100% locally.
         </div>
       `;
     } else {
@@ -2824,31 +2826,103 @@ export class SurgicalSearchApp {
     this.privacyModalEl.classList.remove("hidden");
   }
 
+  private setPrivacySettings(next: PrivacySettings): void {
+    this.privacySettings = next;
+    this.toggleLlmEl.checked = next.llmExpansionEnabled;
+    this.toggleTelemetryEl.checked = next.telemetryEnabled;
+    savePrivacySettings(next);
+    this.updatePrivacyDisclosureUI();
+  }
+
   private updatePrivacyDisclosureUI(): void {
     const configured = isRemoteApiConfigured();
     const { llmExpansionEnabled, telemetryEnabled } = this.privacySettings;
+    const remoteActive = configured && (llmExpansionEnabled || telemetryEnabled);
+
+    this.privacyDisclosureBarEl.classList.toggle("disclosure-remote-active", remoteActive);
+    this.privacyDisclosureBarEl.classList.toggle("disclosure-local-only", !remoteActive);
 
     let textHtml: string;
+    let actionsHtml: string;
+
     if (!configured) {
-      textHtml = `<span><strong>Local-only search active</strong> (no search text or video leaves your computer).</span>`;
-    } else if (llmExpansionEnabled || telemetryEnabled) {
-      const activeParts: string[] = [];
-      if (llmExpansionEnabled) activeParts.push("AI synonym expansion (Together AI ZDR)");
-      if (telemetryEnabled) activeParts.push("anonymous query & score telemetry");
+      textHtml = `
+        <span class="privacy-disclosure-main">
+          <span class="local-only-badge" data-testid="local-only-badge"><span class="dot"></span> Local-only search</span>
+          <span>No search text or video leaves your computer (remote API disabled in this environment).</span>
+        </span>
+      `;
+      actionsHtml = `
+        <span class="privacy-disclosure-actions">
+          <button type="button" class="link-btn" id="inline-privacy-btn" data-testid="inline-privacy-btn">Settings</button>
+        </span>
+      `;
+    } else if (remoteActive) {
+      const summary =
+        llmExpansionEnabled && telemetryEnabled
+          ? "AI query expansion (Together AI ZDR) &amp; anonymous search telemetry are <strong>ON</strong>"
+          : llmExpansionEnabled
+            ? "AI query expansion (Together AI ZDR) is <strong>ON</strong> (telemetry OFF)"
+            : "Anonymous search telemetry is <strong>ON</strong> (AI expansion OFF)";
       textHtml = `
         <span class="privacy-disclosure-main">
           <span class="no-phi-badge" data-testid="no-phi-badge">Do not enter PHI in search</span>
-          <span>Text-only features on: <strong>${activeParts.join(" + ")}</strong> (video never leaves your computer).</span>
+          <span>${summary} — video never leaves your computer.</span>
+        </span>
+      `;
+      actionsHtml = `
+        <span class="privacy-disclosure-actions">
+          <button
+            type="button"
+            class="inline-opt-out-btn"
+            id="inline-opt-out-btn"
+            data-testid="inline-opt-out-btn"
+            title="Immediately turn off AI query expansion and anonymous search telemetry"
+          >Opt out (Local-only)</button>
+          <button type="button" class="link-btn" id="inline-privacy-btn" data-testid="inline-privacy-btn">Settings</button>
         </span>
       `;
     } else {
-      textHtml = `<span><strong>Strict local-only mode:</strong> neither video nor search text leaves your computer.</span>`;
+      textHtml = `
+        <span class="privacy-disclosure-main">
+          <span class="local-only-badge" data-testid="local-only-badge"><span class="dot"></span> Opted out · Strict local-only</span>
+          <span>Neither video nor search text leaves your computer.</span>
+        </span>
+      `;
+      actionsHtml = `
+        <span class="privacy-disclosure-actions">
+          <button
+            type="button"
+            class="inline-opt-in-btn"
+            id="inline-opt-in-btn"
+            data-testid="inline-opt-in-btn"
+            title="Re-enable AI query expansion and anonymous search telemetry"
+          >Opt back in</button>
+          <button type="button" class="link-btn" id="inline-privacy-btn" data-testid="inline-privacy-btn">Settings</button>
+        </span>
+      `;
     }
 
-    this.privacyDisclosureBarEl.innerHTML = `
-      ${textHtml}
-      <button type="button" class="link-btn" id="inline-privacy-btn">${llmExpansionEnabled || telemetryEnabled ? "Opt out / Settings" : "Settings"}</button>
-    `;
+    this.privacyDisclosureBarEl.innerHTML = `${textHtml}${actionsHtml}`;
+
+    this.privacyDisclosureBarEl
+      .querySelector("#inline-opt-out-btn")
+      ?.addEventListener("click", () => {
+        this.setPrivacySettings({
+          llmExpansionEnabled: false,
+          telemetryEnabled: false,
+        });
+      });
+
+    this.privacyDisclosureBarEl
+      .querySelector("#inline-opt-in-btn")
+      ?.addEventListener("click", () => {
+        this.setPrivacySettings({
+          llmExpansionEnabled: true,
+          telemetryEnabled: true,
+        });
+      });
+
     this.privacyDisclosureBarEl
       .querySelector("#inline-privacy-btn")
       ?.addEventListener("click", () => this.openPrivacyModal());
