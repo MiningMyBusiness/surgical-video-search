@@ -450,7 +450,7 @@ export class SurgicalSearchApp {
                     id="search-input"
                     data-testid="search-input"
                     class="search-input"
-                    placeholder="Describe an action, anatomy, or instrument (use ; for synonyms, e.g. sewing tissue; needle driver)"
+                    placeholder="Describe an action, anatomy, or instrument — do not enter patient names or PHI (use ; for synonyms)"
                     autocomplete="off"
                     spellcheck="false"
                   />
@@ -2675,7 +2675,12 @@ export class SurgicalSearchApp {
       const activeParts: string[] = [];
       if (llmExpansionEnabled) activeParts.push("AI synonym expansion (Together AI ZDR)");
       if (telemetryEnabled) activeParts.push("anonymous query & score telemetry");
-      textHtml = `<span>Text-only features enabled: <strong>${activeParts.join(" + ")}</strong> (video never leaves your computer; no PHI).</span>`;
+      textHtml = `
+        <span class="privacy-disclosure-main">
+          <span class="no-phi-badge" data-testid="no-phi-badge">Do not enter PHI in search</span>
+          <span>Text-only features on: <strong>${activeParts.join(" + ")}</strong> (video never leaves your computer).</span>
+        </span>
+      `;
     } else {
       textHtml = `<span><strong>Strict local-only mode:</strong> neither video nor search text leaves your computer.</span>`;
     }
