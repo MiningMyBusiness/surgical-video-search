@@ -1,4 +1,5 @@
 import {
+  cleanupLegacyAssetCaches,
   clearAssetCache,
   fetchCachedBinary,
   listCachedAssets,
@@ -191,6 +192,7 @@ export class SurgicalSearchApp {
   async init(): Promise<void> {
     this.renderShell();
     this.bindEvents();
+    void cleanupLegacyAssetCaches();
 
     // Check WebGPU capability in parallel with loading lightweight app metadata
     const [gpuCap, meta, manifest, starters] = await Promise.all([
@@ -1588,7 +1590,7 @@ export class SurgicalSearchApp {
         </div>
         <div class="hit-right">
           <span class="hit-time">${formatTimestamp(hit.timestampSec)}</span>
-          <span class="conf-badge ${confClass}" title="Calibrated 3-seed match probability (raw cosine: ${hit.score.toFixed(4)})">${pct}%</span>
+          <span class="conf-badge ${confClass}" title="Calibrated ${this.meta?.numSeeds ?? 6}-seed match probability (raw cosine: ${hit.score.toFixed(4)})">${pct}%</span>
         </div>
       </div>
       <div class="hit-strip"></div>

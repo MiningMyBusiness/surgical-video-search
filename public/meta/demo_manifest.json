@@ -5,10 +5,10 @@
   "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
   "datasetUrl": "https://huggingface.co/datasets/nvidia/PhysicalAI-Robotics-Open-H-Embodiment",
   "featuresPath": "demo/demo_features.bin",
-  "featuresBytes": 10887168,
-  "featuresSha256": "dd3de8efd06e5122081ed576bacffe5a2e3ed661998972fa5b2835cb42ace25f",
+  "featuresBytes": 21774336,
+  "featuresSha256": "f154be40edb6daf22b39701280acf53eb120a29dce8ff7b6a82c6e38df8d4203",
   "totalFrames": 3544,
-  "dim": 1536,
+  "dim": 3072,
   "dtype": "float16",
   "cases": [
     {

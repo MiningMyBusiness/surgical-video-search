@@ -27,7 +27,7 @@ export function wordingWeights(count: number, primaryWeight = 0.7): number[] {
 export function combineQueryVectors(
   textProj: Float32Array | readonly number[],
   weights: readonly number[],
-  dim = 1536,
+  dim = 3072,
 ): Float32Array {
   const m = weights.length;
   const out = new Float32Array(dim);
@@ -62,7 +62,7 @@ export function cosineSimilarity(
 
 /**
  * Compute per-frame ensemble cosine ranking score and calibrated sigmoid confidence
- * across all seeds (default 3 seeds x 512-d = 1536-d).
+ * across all seeds (default 6 seeds x 512-d = 3072-d).
  */
 export function scoreFrames(
   visionProj: Float32Array,

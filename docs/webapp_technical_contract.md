@@ -69,33 +69,33 @@ Matches `evaluation.pool_over_time(vision, frames, seconds=9)`:
     `times[i] - half <= times[j] <= times[i] + half`
   * Note: both endpoints `times[i] - 4` and `times[i] + 4` are **inclusive** (`side="left"` for `times[i] - 4`, `side="right"` for `times[i] + 4`).
 
-### 2.2 3-Seed Adapter Projection & Calibrated Sigmoid Confidence
-The `liver` adapter has `S = 3` seeds (`EMBED_DIM = 512` per seed; total concatenated dimension `1536`).
+### 2.2 6-Seed Combined Adapter Projection & Calibrated Sigmoid Confidence
+The combined `liver+image-linear-decay` adapter has `S = 6` models (`3` seeds of `liver` using 2-layer `ProjectionHead` + `3` seeds of `image-linear-decay` using bias-free 1-layer `LinearHead` on vision; `EMBED_DIM = 512` per seed; total concatenated dimension `3072`).
 * **Vision Side (`adapter_vision.onnx`):**
   * Input: `pooled_features` (`float32 [N, 1536]`).
-  * Inside the ONNX graph, for each seed `s ∈ {0, 1, 2}`:
-    `v_s = L2Normalize(MLP_vision_s((x - vision_mean_s) / vision_std_s))` (`[N, 512]`, unit L2 norm).
-  * Output `vision_proj` (`float32 [N, 1536]`): `[v_0, v_1, v_2]` concatenated along axis 1 (**not** pre-divided by 3, so each `512-d` slice remains unit-norm for per-seed logit calibration!).
+  * Inside the ONNX graph, for each seed `s ∈ {0..5}`:
+    `v_s = L2Normalize(VisionHead_s((x - vision_mean_s) / vision_std_s))` (`[N, 512]`, unit L2 norm).
+  * Output `vision_proj` (`float32 [N, 3072]`): `[v_0, ..., v_5]` concatenated along axis 1 (**not** pre-divided by 6, so each `512-d` slice remains unit-norm for per-seed logit calibration!).
 * **Text Side (`adapter_text.onnx`):**
   * Input: `medcpt_cls` (`float32 [M, 768]`, raw `MedCPT` first-token output).
-  * Inside the ONNX graph, for each seed `s ∈ {0, 1, 2}`:
+  * Inside the ONNX graph, for each seed `s ∈ {0..5}`:
     `t_s = L2Normalize(MLP_text_s((y - text_mean_s) / text_std_s))` (`[M, 512]`, unit L2 norm).
-  * Output `text_proj` (`float32 [M, 1536]`): `[t_0, t_1, t_2]` concatenated along axis 1.
+  * Output `text_proj` (`float32 [M, 3072]`): `[t_0, ..., t_5]` concatenated along axis 1.
 * **Multi-Wording Query Weighting (`;` separator):**
   * Split query on `";"` and trim whitespace, keeping non-empty strings `w_0, ..., w_{M-1}`.
   * Weights `alpha`:
     * If `M === 1`: `[1.0]`
     * If `M > 1`: `[0.7, 0.3 / (M - 1), ..., 0.3 / (M - 1)]` (`SEARCH_WEIGHT = 0.7`).
-  * Combined query vector `q` (`float32 [1536]`):
+  * Combined query vector `q` (`float32 [3072]`):
     `q[d] = sum_{m=0}^{M-1} alpha[m] * text_proj[m, d]`
     *(Note: just as in `6_search_app.py`, do NOT re-normalize `q` after weighted averaging—dot-product linearity matches weighted score averaging across wordings.)*
 * **Frame Scoring & Calibrated Heatmap Probability:**
-  * For frame `i` and seed `s ∈ {0, 1, 2}` (slice `[512*s .. 512*(s+1)]`):
+  * For frame `i` and seed `s ∈ {0..5}` (slice `[512*s .. 512*(s+1)]`):
     * `cos_s = dot(vision_proj[i, 512*s : 512*(s+1)], q[512*s : 512*(s+1)])`
     * `logit_s = cos_s * Math.exp(log_temp[s]) + bias[s]`
     * `prob_s = 1 / (1 + Math.exp(-logit_s))`
-  * **Ranking score:** `score[i] = (cos_0 + cos_1 + cos_2) / 3` (identical ranking to `6_search_app.py`).
-  * **Calibrated timeline heatmap confidence:** `confidence[i] = (prob_0 + prob_1 + prob_2) / 3 ∈ [0, 1]`.
+  * **Ranking score:** `score[i] = (sum_{s=0}^5 cos_s) / 6` (identical ranking to `6_search_app.py`).
+  * **Calibrated timeline heatmap confidence:** `confidence[i] = (sum_{s=0}^5 prob_s) / 6 ∈ [0, 1]`.
 
 ### 2.3 Non-Maximum Suppression / Hit Merging (`merged_hits`)
 Matches `evaluation.merged_hits(order, videos, times, k)` (`HIT_WINDOW = 5` seconds):
@@ -142,7 +142,7 @@ webapp_export/
 #### `adapter_meta.json`
 ```json
 {
-  "version": "v1-chest-liver",
+  "version": "v1-chest-liver+image-linear-decay",
   "imageSize": 224,
   "imagenetMean": [0.485, 0.456, 0.406],
   "imagenetStd": [0.229, 0.224, 0.225],
@@ -150,7 +150,7 @@ webapp_export/
   "visionDim": 1536,
   "textDim": 768,
   "embedDimPerSeed": 512,
-  "numSeeds": 3,
+  "numSeeds": 6,
   "poolSeconds": 9,
   "hitWindowSeconds": 5,
   "searchWeight": 0.7,

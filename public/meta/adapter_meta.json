@@ -1,5 +1,5 @@
 {
-  "version": "v1-chest-liver",
+  "version": "v1-chest-liver+image-linear-decay",
   "imageSize": 224,
   "imagenetMean": [
     0.48500001430511475,
@@ -15,7 +15,7 @@
   "visionDim": 1536,
   "textDim": 768,
   "embedDimPerSeed": 512,
-  "numSeeds": 3,
+  "numSeeds": 6,
   "poolSeconds": 9,
   "hitWindowSeconds": 5,
   "searchWeight": 0.7,
@@ -42,6 +42,21 @@
       "seed": 2,
       "logTemp": 3.0463926792144775,
       "bias": -9.513014793395996
+    },
+    {
+      "seed": 3,
+      "logTemp": 3.1566340923309326,
+      "bias": -9.056373596191406
+    },
+    {
+      "seed": 4,
+      "logTemp": 3.1563215255737305,
+      "bias": -9.063909530639648
+    },
+    {
+      "seed": 5,
+      "logTemp": 3.1568028926849365,
+      "bias": -9.05463981628418
     }
   ],
   "models": {
@@ -54,14 +69,14 @@
     "adapterVision": {
       "path": "models/adapter_vision.onnx",
       "precision": "fp16",
-      "bytes": 6393415,
-      "sha256": "f726b07d20c0b36ca71f05f3406717459b1facbfed7df892e657fc475b6dc582"
+      "bytes": 11178030,
+      "sha256": "a7d49231088d6274487a0dd0bc47a5351bbedd811781e70ecd75d99effc29916"
     },
     "adapterText": {
       "path": "models/adapter_text.onnx",
       "precision": "fp16",
-      "bytes": 3996355,
-      "sha256": "d60788cb459bb9bfd698b1af32c78613a8b89859941cd5ad81ef0755e10ad734"
+      "bytes": 7980655,
+      "sha256": "7942ce17548caa4af41048b5e6f7de07bb765c6c08794906d675651349ccb4c6"
     },
     "medcpt": {
       "path": "models/medcpt.onnx",
@@ -72,10 +87,10 @@
   },
   "ortWasmParity": {
     "chestCos": 0.9999997623618575,
-    "minVisionProjCos": 0.9999999493223893,
+    "minVisionProjCos": 0.99999994574025,
     "minSingleClsCos": 0.999972367286841,
     "minBatchClsCos": 0.999972367286841,
-    "minTextProjCos": 0.9999929172611518
+    "minTextProjCos": 0.9999924898116477
   },
   "chestCheckExpected": [
     -0.09599,
