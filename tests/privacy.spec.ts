@@ -20,11 +20,11 @@ test.describe("Zero-Upload Privacy & Offline Audit", () => {
     // Cut all network connectivity and verify 0 outbound requests occur during search
     await context.setOffline(true);
 
-    const outboundRequests: string[] = [];
+    const outboundRequests: Array<{ url: string; resourceType: string }> = [];
     page.on("request", (req) => {
       const url = req.url();
       if (!url.startsWith("blob:") && !url.startsWith("data:")) {
-        outboundRequests.push(url);
+        outboundRequests.push({ url, resourceType: req.resourceType() });
       }
     });
 
@@ -35,10 +35,17 @@ test.describe("Zero-Upload Privacy & Offline Audit", () => {
       await expect(page.locator('[data-testid="results-list"] .hit-card').first()).toBeVisible();
     }
 
-    // Filter out passive video/sprite fetches triggered solely by demo case switching
-    const nonDemoMediaRequests = outboundRequests.filter(
-      (u) => !u.includes("/demo/cases/"),
-    );
+    // Filter out passive video/sprite media fetches (including HF CDN redirects) triggered solely by demo case switching
+    const nonDemoMediaRequests = outboundRequests
+      .filter(({ url, resourceType }) => {
+        const isPassiveMedia = resourceType === "media" || resourceType === "image";
+        const isDemoHost =
+          url.includes("/demo/cases/") ||
+          url.includes(".hf.co/") ||
+          url.includes("huggingface.co/");
+        return !(isPassiveMedia && isDemoHost);
+      })
+      .map((r) => `${r.resourceType}: ${r.url}`);
     expect(nonDemoMediaRequests).toEqual([]);
   });
 

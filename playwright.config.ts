@@ -5,6 +5,7 @@ export default defineConfig({
   testMatch: "**/*.spec.ts",
   timeout: 120_000,
   fullyParallel: false,
+  workers: process.env.CI ? 1 : undefined,
   retries: 0,
   reporter: "list",
   use: {

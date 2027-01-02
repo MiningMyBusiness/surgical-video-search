@@ -257,9 +257,7 @@ export class SurgicalSearchApp {
       (raw) => starterKeySet.has(raw.trim().replace(/\s+/g, " ").toLowerCase()),
     );
 
-    this.renderStarterChips();
-
-    // Load pre-projected demo features (~10.8 MB FP16, cached in Cache API -> 0 MB ONNX needed!)
+    // Load pre-projected demo features (~21.8 MB FP16, cached in Cache API -> 0 MB ONNX needed!)
     this.setSearchStatus("Loading pre-indexed Open-H clinical demo library...", 0.15);
     const featBytes = await fetchCachedBinary(
       manifest.featuresPath,
@@ -280,10 +278,11 @@ export class SurgicalSearchApp {
 
     this.clearSearchStatus();
 
-    // Select first demo case immediately
+    // Select first demo case immediately and render procedure-prioritized starter chips
     if (this.demoCases.length > 0) {
       this.selectCase(this.demoCases[0].id, false);
     }
+    this.renderStarterChips();
     this.renderSidebarCases();
 
     // Restore any locally indexed videos persisted in IndexedDB (non-blocking)
