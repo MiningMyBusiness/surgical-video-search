@@ -161,24 +161,138 @@ describe("Vision preprocessing (black-frame filter, bicubic resize, normalizatio
     }
   });
 
-  it("normalizes HWC uint8 RGB to CHW float32 using ImageNet mean/std", () => {
-    const rgb = new Uint8ClampedArray([
-      255, 0, 127, // pixel 0
-      0, 255, 255, // pixel 1
-      128, 64, 32, // pixel 2
-      10, 20, 30, // pixel 3
-    ]);
-    const out = new Float32Array(3 * 4);
+  it("matches exact Float64 Pillow 22-bit fixed-point bicubic reference bit-for-bit across edges and 1080p frames", () => {
+    // Reference Float64 implementation (original Pillow fixed-point algorithm)
+    const refResize = (
+      rgba: Uint8ClampedArray,
+      width: number,
+      height: number,
+      size: number,
+    ): Uint8ClampedArray => {
+      const PRECISION = 22;
+      const cubic = (x: number) => {
+        const a = Math.abs(x);
+        return a < 1
+          ? (1.5 * a - 2.5) * a * a + 1
+          : a < 2
+            ? ((-0.5 * a + 2.5) * a - 4) * a + 2
+            : 0;
+      };
+      const makeW = (from: number, to: number) => {
+        const scale = from / to;
+        const stretch = Math.max(scale, 1);
+        const reach = 2 * stretch;
+        const taps = Math.ceil(reach) * 2 + 1;
+        const first = new Int32Array(to);
+        const count = new Int32Array(to);
+        const w = new Float64Array(to * taps);
+        for (let i = 0; i < to; i++) {
+          const center = (i + 0.5) * scale;
+          const lo = Math.max(0, Math.trunc(center - reach + 0.5));
+          const hi = Math.min(from, Math.trunc(center + reach + 0.5));
+          let sum = 0;
+          for (let j = lo; j < hi; j++) {
+            const val = cubic((j + 0.5 - center) / stretch);
+            w[i * taps + j - lo] = val;
+            sum += val;
+          }
+          for (let j = 0; j < hi - lo; j++) {
+            w[i * taps + j] = Math.round((w[i * taps + j] / sum) * 2 ** PRECISION);
+          }
+          first[i] = lo;
+          count[i] = hi - lo;
+        }
+        return { first, count, w, taps };
+      };
+      const h = makeW(width, size);
+      const v = makeW(height, size);
+      const half = 2 ** (PRECISION - 1);
+      const one = 2 ** PRECISION;
+      const rows = new Uint8ClampedArray(size * height * 3);
+      const out = new Uint8ClampedArray(size * size * 3);
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < size; x++) {
+          let r = half;
+          let g = half;
+          let b = half;
+          let p = (y * width + h.first[x]) * 4;
+          let k = x * h.taps;
+          for (let n = h.count[x]; n > 0; n--, p += 4, k++) {
+            const wt = h.w[k];
+            r += rgba[p] * wt;
+            g += rgba[p + 1] * wt;
+            b += rgba[p + 2] * wt;
+          }
+          const o = (y * size + x) * 3;
+          rows[o] = Math.floor(r / one);
+          rows[o + 1] = Math.floor(g / one);
+          rows[o + 2] = Math.floor(b / one);
+        }
+      }
+      const line = size * 3;
+      const sums = new Float64Array(line);
+      for (let y = 0; y < size; y++) {
+        sums.fill(half);
+        for (let n = 0; n < v.count[y]; n++) {
+          const wt = v.w[y * v.taps + n];
+          const p = (v.first[y] + n) * line;
+          for (let x = 0; x < line; x++) sums[x] += rows[p + x] * wt;
+        }
+        for (let x = 0; x < line; x++) out[y * line + x] = Math.floor(sums[x] / one);
+      }
+      return out;
+    };
+
+    // Test high-contrast checkerboard (maximal negative bicubic overshoot/undershoot) + 1080p gradient
+    const cases: Array<[number, number]> = [
+      [64, 48],
+      [640, 360],
+      [1920, 1080],
+    ];
+    const reusableOut = new Uint8ClampedArray(224 * 224 * 3);
+
+    for (const [w, h] of cases) {
+      const rgba = new Uint8ClampedArray(w * h * 4);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const idx = (y * w + x) * 4;
+          const checker = ((x >> 2) ^ (y >> 2)) & 1;
+          rgba[idx] = checker ? 255 : 0;
+          rgba[idx + 1] = (x * 7 + y * 13) & 255;
+          rgba[idx + 2] = checker ? 0 : 255;
+          rgba[idx + 3] = 255;
+        }
+      }
+      const expected = refResize(rgba, w, h, 224);
+      const actual = resizeBicubic(rgba, w, h, 224, reusableOut);
+      expect(actual).toBe(reusableOut);
+      expect(actual).toEqual(expected);
+    }
+  });
+
+  it("normalizes HWC uint8 RGB to CHW float32 using ImageNet mean/std bit-identically across all 256 levels", () => {
+    const rgb = new Uint8ClampedArray(16 * 16 * 3);
+    for (let i = 0; i < 256; i++) {
+      rgb[3 * i] = i;
+      rgb[3 * i + 1] = 255 - i;
+      rgb[3 * i + 2] = (i * 37) & 255;
+    }
+    const out = new Float32Array(3 * 256);
     normalizeRgbToChw(
       rgb,
-      2,
+      16,
       adapterMeta.imagenetMean,
       adapterMeta.imagenetStd,
       out,
     );
-    expect(out[0]).toBeCloseTo((255 / 255 - adapterMeta.imagenetMean[0]) / adapterMeta.imagenetStd[0], 6);
-    expect(out[4]).toBeCloseTo((0 / 255 - adapterMeta.imagenetMean[1]) / adapterMeta.imagenetStd[1], 6);
-    expect(out[8]).toBeCloseTo((127 / 255 - adapterMeta.imagenetMean[2]) / adapterMeta.imagenetStd[2], 6);
+    for (let c = 0; c < 3; c++) {
+      const m = adapterMeta.imagenetMean[c];
+      const s = adapterMeta.imagenetStd[c];
+      for (let i = 0; i < 256; i++) {
+        const expected = Math.fround((rgb[3 * i + c] / 255 - m) / s);
+        expect(out[c * 256 + i]).toBe(expected);
+      }
+    }
   });
 
   it("produces deterministic chest self-test tensor of shape [3 * 224 * 224]", () => {

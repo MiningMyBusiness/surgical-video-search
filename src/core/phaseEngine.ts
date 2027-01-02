@@ -1,5 +1,5 @@
 import { fetchCachedBinary } from "./assets.ts";
-import { loadOrt, type OrtInferenceSession } from "./ortLoader.ts";
+import { loadOrt, runWasmExclusive, type OrtInferenceSession } from "./ortLoader.ts";
 import {
   classifyProcedureFromProbs,
   concatValidBins,
@@ -38,19 +38,27 @@ export class PhaseInferenceEngine {
             `Loading procedure detector (${(cls.bytes / 1e6).toFixed(1)} MB)...`,
           );
           const [bytes, ort] = await Promise.all([
-            fetchCachedBinary(cls.path, cls.bytes, (p) => {
-              if (!p.fromCache) {
-                onStatus?.(
-                  `Downloading procedure detector (${Math.round(p.progress * 100)}%)...`,
-                );
-              }
-            }),
+            fetchCachedBinary(
+              cls.path,
+              cls.bytes,
+              (p) => {
+                if (!p.fromCache) {
+                  onStatus?.(
+                    `Downloading procedure detector (${Math.round(p.progress * 100)}%)...`,
+                  );
+                }
+              },
+              undefined,
+              cls.sha256,
+            ),
             loadOrt(),
           ]);
           onStatus?.("Initializing procedure detector (WASM)...");
-          return await ort.InferenceSession.create(bytes, {
-            executionProviders: ["wasm"],
-          });
+          return await runWasmExclusive(() =>
+            ort.InferenceSession.create(bytes, {
+              executionProviders: ["wasm"],
+            }),
+          );
         } catch (err) {
           this.procSessionPromise = null;
           throw err;
@@ -73,19 +81,27 @@ export class PhaseInferenceEngine {
             `Loading ${procMeta.shortTitle} phase model (${(m.bytes / 1e6).toFixed(1)} MB)...`,
           );
           const [bytes, ort] = await Promise.all([
-            fetchCachedBinary(m.path, m.bytes, (p) => {
-              if (!p.fromCache) {
-                onStatus?.(
-                  `Downloading ${procMeta.shortTitle} phase model (${Math.round(p.progress * 100)}%)...`,
-                );
-              }
-            }),
+            fetchCachedBinary(
+              m.path,
+              m.bytes,
+              (p) => {
+                if (!p.fromCache) {
+                  onStatus?.(
+                    `Downloading ${procMeta.shortTitle} phase model (${Math.round(p.progress * 100)}%)...`,
+                  );
+                }
+              },
+              undefined,
+              m.sha256,
+            ),
             loadOrt(),
           ]);
           onStatus?.(`Initializing ${procMeta.shortTitle} phase model (WASM)...`);
-          return await ort.InferenceSession.create(bytes, {
-            executionProviders: ["wasm"],
-          });
+          return await runWasmExclusive(() =>
+            ort.InferenceSession.create(bytes, {
+              executionProviders: ["wasm"],
+            }),
+          );
         } catch (err) {
           this.phaseSessionPromises.delete(procMeta.key);
           throw err;
@@ -117,13 +133,21 @@ export class PhaseInferenceEngine {
 
     onStatus?.("Detecting procedure type...");
     const inName = session.inputNames[0];
-    const outputs = await session.run({
-      [inName]: new ort.Tensor("float32", features, [validCount, meta.visionDim]),
+    const probsCopy = await runWasmExclusive(async () => {
+      const inTensor = new ort.Tensor("float32", features, [validCount, meta.visionDim]);
+      try {
+        const outputs = await session.run({ [inName]: inTensor });
+        try {
+          const probsTensor = outputs["probs"] ?? outputs[session.outputNames[0]];
+          return Float32Array.from(probsTensor.data as Float32Array);
+        } finally {
+          for (const t of Object.values(outputs)) t.dispose?.();
+        }
+      } finally {
+        inTensor.dispose?.();
+      }
     });
-
-    const probsTensor = outputs["probs"] ?? outputs[session.outputNames[0]];
-    const probsData = probsTensor.data as Float32Array;
-    return classifyProcedureFromProbs(probsData, meta.procedureClassifier);
+    return classifyProcedureFromProbs(probsCopy, meta.procedureClassifier);
   }
 
   /**
@@ -161,10 +185,22 @@ export class PhaseInferenceEngine {
 
     for (const seg of segments) {
       if (seg.T === 0) continue;
-      const outputs = await session.run({
-        [inName]: new ort.Tensor("float32", seg.features, [seg.T, meta.visionDim]),
+      const probs = await runWasmExclusive(async () => {
+        const inTensor = new ort.Tensor("float32", seg.features, [
+          seg.T,
+          meta.visionDim,
+        ]);
+        try {
+          const outputs = await session.run({ [inName]: inTensor });
+          try {
+            return Float32Array.from(outputs[outName].data as Float32Array);
+          } finally {
+            for (const t of Object.values(outputs)) t.dispose?.();
+          }
+        } finally {
+          inTensor.dispose?.();
+        }
       });
-      const probs = Float32Array.from(outputs[outName].data as Float32Array);
 
       const hystPreds = decodeHysteresis(
         probs,

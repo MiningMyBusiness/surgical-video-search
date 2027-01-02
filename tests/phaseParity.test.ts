@@ -1,7 +1,8 @@
-import { readFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
+import type { OrtModule } from "../src/core/ortLoader.ts";
 import {
   binFeatures3s,
   classifyProcedureFromProbs,
@@ -196,3 +197,127 @@ describe("Phase post-processing parity across all 6 procedures (Hysteresis & Sof
     });
   }
 });
+
+function canReadFile(path: string): boolean {
+  try {
+    const fd = openSync(path, "r");
+    closeSync(fd);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const MODELS_BASE_DIR = process.env.SVS_MODELS_DIR
+  ? resolve(process.env.SVS_MODELS_DIR)
+  : resolve(ROOT, "public/media");
+
+const hasLocalPhaseOnnx =
+  canReadFile(resolve(MODELS_BASE_DIR, phaseMeta.procedureClassifier.path)) &&
+  phaseMeta.procedures.every((p) =>
+    canReadFile(resolve(MODELS_BASE_DIR, p.model.path)),
+  );
+
+describe.skipIf(!hasLocalPhaseOnnx)(
+  "ONNX Runtime WASM inference parity (procedure_cls.onnx & all 6 phase_<proc>.onnx)",
+  () => {
+    let cachedOrt: OrtModule | null = null;
+    const getNodeOrt = async (): Promise<OrtModule> => {
+      if (cachedOrt) return cachedOrt;
+      const modUrl = pathToFileURL(
+        resolve(ROOT, "public/vendor/ort.webgpu.bundle.min.mjs"),
+      ).href;
+      const ort = (await import(/* @vite-ignore */ modUrl)) as OrtModule;
+      ort.env.wasm.wasmPaths = pathToFileURL(resolve(ROOT, "public/vendor") + "/").href;
+      ort.env.wasm.numThreads = 1;
+      cachedOrt = ort;
+      return ort;
+    };
+
+    it("procedure_cls.onnx matches Python expectedProbs (< 1e-3) across all procedureCases with features", async () => {
+      const ort = await getNodeOrt();
+      const bytes = new Uint8Array(
+        readFileSync(resolve(MODELS_BASE_DIR, phaseMeta.procedureClassifier.path)),
+      );
+      const session = await ort.InferenceSession.create(bytes, {
+        executionProviders: ["wasm"],
+      });
+      try {
+        const casesWithFeatures = fixtures.procedureCases.filter(
+          (pc): pc is typeof pc & { features: number[][] } =>
+            Array.isArray(pc.features) && pc.features.length > 0,
+        );
+        expect(casesWithFeatures.length).toBeGreaterThan(0);
+
+        const inName = session.inputNames[0];
+        for (const pc of casesWithFeatures) {
+          const flat = flatten2D(pc.features);
+          const tensor = new ort.Tensor("float32", flat, [pc.T, phaseMeta.visionDim]);
+          try {
+            const outputs = await session.run({ [inName]: tensor });
+            try {
+              const probs = outputs["probs"]?.data ?? outputs[session.outputNames[0]].data;
+              const probsF32 = probs as Float32Array;
+              let maxDiff = 0;
+              for (let i = 0; i < pc.expectedProbs.length; i++) {
+                maxDiff = Math.max(maxDiff, Math.abs(probsF32[i] - pc.expectedProbs[i]));
+              }
+              expect(maxDiff, `procedure_cls maxDiff for ${pc.name}`).toBeLessThan(1e-3);
+              const verdict = classifyProcedureFromProbs(
+                probsF32,
+                phaseMeta.procedureClassifier,
+              );
+              expect(verdict.detectedProcedure, pc.name).toBe(pc.expectedVerdict);
+            } finally {
+              for (const t of Object.values(outputs)) t.dispose?.();
+            }
+          } finally {
+            tensor.dispose?.();
+          }
+        }
+      } finally {
+        await session.release();
+      }
+    });
+
+    for (const proc of phaseMeta.procedures) {
+      it(`phase_${proc.key}.onnx matches Python shortClip expectedProbs (< 1e-3)`, async () => {
+        const ort = await getNodeOrt();
+        const sc = fixtures.phaseCases[proc.key].shortClip;
+        const bytes = new Uint8Array(
+          readFileSync(resolve(MODELS_BASE_DIR, proc.model.path)),
+        );
+        const session = await ort.InferenceSession.create(bytes, {
+          executionProviders: ["wasm"],
+        });
+        try {
+          const flat = flatten2D(sc.features);
+          const inName = session.inputNames[0];
+          const outName = session.outputNames.includes("phase_probs")
+            ? "phase_probs"
+            : session.outputNames[0];
+          const tensor = new ort.Tensor("float32", flat, [sc.T, phaseMeta.visionDim]);
+          try {
+            const outputs = await session.run({ [inName]: tensor });
+            try {
+              const actual = outputs[outName].data as Float32Array;
+              const expected = flatten2D(sc.expectedProbs);
+              expect(actual.length).toBe(expected.length);
+              let maxDiff = 0;
+              for (let i = 0; i < expected.length; i++) {
+                maxDiff = Math.max(maxDiff, Math.abs(actual[i] - expected[i]));
+              }
+              expect(maxDiff, `${proc.key} shortClip maxDiff`).toBeLessThan(1e-3);
+            } finally {
+              for (const t of Object.values(outputs)) t.dispose?.();
+            }
+          } finally {
+            tensor.dispose?.();
+          }
+        } finally {
+          await session.release();
+        }
+      });
+    }
+  },
+);

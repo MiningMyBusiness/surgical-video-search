@@ -46,7 +46,10 @@ import {
   sendClipFeedback,
   sendSearchTelemetry,
 } from "../core/remoteApi.ts";
-import { searchVideoCases } from "../core/searchEngine.ts";
+import {
+  computePhaseFilteredHits,
+  searchVideoCases,
+} from "../core/searchEngine.ts";
 import type {
   AdapterMeta,
   DemoManifest,
@@ -61,9 +64,10 @@ import type {
 import {
   clearAllLocalVideos,
   deleteLocalVideo,
-  listLocalVideos,
+  getLocalVideoById,
+  listLocalVideoIds,
+  makeFileFingerprint,
   updateLocalVideoProcedure,
-  type StoredLocalVideo,
 } from "../storage/libraryStore.ts";
 import {
   hydrateStoredLocalVideo,
@@ -108,14 +112,21 @@ export class SurgicalSearchApp {
 
   private demoCases: VideoCase[] = [];
   private localCases: VideoCase[] = [];
-  private storedLocalRecords = new Map<string, StoredLocalVideo>();
+  private localFileHandles = new Map<string, FileSystemFileHandleLike>();
+  private phaseDetectSeq = new Map<string, number>();
   private activeCaseId: string | null = null;
   private searchScope: "all" | "current" = "all";
   private activeCategory = "All";
 
   private currentResult: SearchResult | null = null;
+  private displayedHits: SearchHit[] = [];
   private activeHitIdx = -1;
   private isSearching = false;
+  private searchAbortController: AbortController | null = null;
+  private pendingSearch: {
+    rawQuery: string;
+    options?: { skipLlmExpansion?: boolean };
+  } | null = null;
   private activeIndexer: LocalVideoIndexer | null = null;
   private batchCancelled = false;
   private pendingRelinkCaseId: string | null = null;
@@ -246,9 +257,7 @@ export class SurgicalSearchApp {
       (raw) => starterKeySet.has(raw.trim().replace(/\s+/g, " ").toLowerCase()),
     );
 
-    this.renderStarterChips();
-
-    // Load pre-projected demo features (~10.8 MB FP16, cached in Cache API -> 0 MB ONNX needed!)
+    // Load pre-projected demo features (~21.8 MB FP16, cached in Cache API -> 0 MB ONNX needed!)
     this.setSearchStatus("Loading pre-indexed Open-H clinical demo library...", 0.15);
     const featBytes = await fetchCachedBinary(
       manifest.featuresPath,
@@ -261,16 +270,19 @@ export class SurgicalSearchApp {
           );
         }
       },
+      undefined,
+      manifest.featuresSha256,
     );
     const allDemoFeatures = decodeFloat16Bytes(featBytes);
     this.demoCases = this.buildDemoCases(manifest, allDemoFeatures);
 
     this.clearSearchStatus();
 
-    // Select first demo case immediately
+    // Select first demo case immediately and render procedure-prioritized starter chips
     if (this.demoCases.length > 0) {
       this.selectCase(this.demoCases[0].id, false);
     }
+    this.renderStarterChips();
     this.renderSidebarCases();
 
     // Restore any locally indexed videos persisted in IndexedDB (non-blocking)
@@ -340,11 +352,16 @@ export class SurgicalSearchApp {
   private async restorePersistedLocalVideos(): Promise<void> {
     if (!this.meta) return;
     try {
-      const records = await listLocalVideos();
-      if (records.length === 0) return;
+      const ids = await listLocalVideoIds();
+      if (ids.length === 0) return;
 
-      for (const rec of records) {
-        this.storedLocalRecords.set(rec.id, rec);
+      const hydratedCases: VideoCase[] = [];
+      for (const id of ids) {
+        const rec = await getLocalVideoById(id);
+        if (!rec) continue;
+        if (rec.fileHandle) {
+          this.localFileHandles.set(rec.id, rec.fileHandle);
+        }
         let videoUrl: string | null = null;
         if (rec.fileHandle) {
           try {
@@ -358,7 +375,15 @@ export class SurgicalSearchApp {
           }
         }
         const hydrated = await hydrateStoredLocalVideo(rec, this.meta, videoUrl);
-        this.localCases.push(hydrated);
+        hydratedCases.push(hydrated);
+      }
+      hydratedCases.sort(
+        (a, b) => (b.localMeta?.createdAt ?? 0) - (a.localMeta?.createdAt ?? 0),
+      );
+      for (const hydrated of hydratedCases) {
+        if (!this.localCases.some((c) => c.id === hydrated.id)) {
+          this.localCases.push(hydrated);
+        }
       }
       this.renderSidebarCases();
     } catch {
@@ -866,8 +891,11 @@ export class SurgicalSearchApp {
     });
 
     this.clearBtn.addEventListener("click", () => {
+      this.pendingSearch = null;
+      this.searchAbortController?.abort();
       this.searchInput.value = "";
       this.currentResult = null;
+      this.displayedHits = [];
       this.activeHitIdx = -1;
       this.renderExpansionPills();
       this.renderStarterChips();
@@ -921,14 +949,22 @@ export class SurgicalSearchApp {
     // Exports
     this.exportCsvBtn.addEventListener("click", () => {
       if (!this.currentResult) return;
-      const csv = buildHitsCsv(this.currentResult, this.getActivePhaseChaptersMap());
+      const exportPayload: SearchResult = {
+        ...this.currentResult,
+        hits: this.displayedHits,
+      };
+      const csv = buildHitsCsv(exportPayload, this.getActivePhaseChaptersMap());
       const slug = slugifyFilename(this.currentResult.query);
       triggerFileDownload(csv, `surgical-hits-${slug}.csv`, "text/csv;charset=utf-8");
     });
 
     this.exportJsonBtn.addEventListener("click", () => {
       if (!this.currentResult) return;
-      const json = buildHitsJson(this.currentResult, this.getActivePhaseChaptersMap());
+      const exportPayload: SearchResult = {
+        ...this.currentResult,
+        hits: this.displayedHits,
+      };
+      const json = buildHitsJson(exportPayload, this.getActivePhaseChaptersMap());
       const slug = slugifyFilename(this.currentResult.query);
       triggerFileDownload(
         json,
@@ -1059,7 +1095,7 @@ export class SurgicalSearchApp {
       const targetId = this.pendingRelinkCaseId;
       this.pendingRelinkCaseId = null;
       if (file && targetId) {
-        this.attachRelinkedFile(targetId, file);
+        void this.attachRelinkedFile(targetId, file);
       }
     });
 
@@ -1086,30 +1122,22 @@ export class SurgicalSearchApp {
       this.privacyModalEl.classList.add("hidden");
     });
     this.toggleLlmEl.addEventListener("change", () => {
-      this.privacySettings = {
+      this.setPrivacySettings({
         ...this.privacySettings,
         llmExpansionEnabled: this.toggleLlmEl.checked,
-      };
-      savePrivacySettings(this.privacySettings);
-      this.updatePrivacyDisclosureUI();
+      });
     });
     this.toggleTelemetryEl.addEventListener("change", () => {
-      this.privacySettings = {
+      this.setPrivacySettings({
         ...this.privacySettings,
         telemetryEnabled: this.toggleTelemetryEl.checked,
-      };
-      savePrivacySettings(this.privacySettings);
-      this.updatePrivacyDisclosureUI();
+      });
     });
     this.root.querySelector("#opt-out-all-btn")!.addEventListener("click", () => {
-      this.privacySettings = {
+      this.setPrivacySettings({
         llmExpansionEnabled: false,
         telemetryEnabled: false,
-      };
-      this.toggleLlmEl.checked = false;
-      this.toggleTelemetryEl.checked = false;
-      savePrivacySettings(this.privacySettings);
-      this.updatePrivacyDisclosureUI();
+      });
     });
 
     // Contact / About SKA Labs modal
@@ -1431,8 +1459,8 @@ export class SurgicalSearchApp {
 
     this.renderSidebarCases();
     this.renderPhasePanel();
-    this.syncHeatmap();
     this.renderResults();
+    this.syncHeatmap();
 
     // If scope is "current", re-run active query on the newly selected case
     if (changed && this.searchScope === "current" && this.currentResult) {
@@ -1443,7 +1471,7 @@ export class SurgicalSearchApp {
   private syncHeatmap(): void {
     const c = this.getCaseById(this.activeCaseId);
     const tl = c && this.currentResult ? this.currentResult.timelines.get(c.id) ?? null : null;
-    this.heatmap.setData(c, tl, this.currentResult?.hits ?? []);
+    this.heatmap.setData(c, tl, this.currentResult ? this.displayedHits : []);
     this.heatmap.setCurrentTime(this.videoEl.currentTime || 0);
   }
 
@@ -1488,58 +1516,98 @@ export class SurgicalSearchApp {
     if (!this.meta || !this.queryEncoder) return;
     const trimmed = rawQuery.trim();
     if (!trimmed) return;
-    if (this.isSearching) return;
+
+    if (this.isSearching) {
+      this.pendingSearch = { rawQuery: trimmed, options };
+      this.searchAbortController?.abort();
+      return;
+    }
 
     this.isSearching = true;
     this.searchBtn.disabled = true;
 
+    let nextReq: {
+      rawQuery: string;
+      options?: { skipLlmExpansion?: boolean };
+    } | null = { rawQuery: trimmed, options };
+
     try {
-      const encoding = await this.queryEncoder.encode(
-        trimmed,
-        (status) => {
-          if (status.stage === "ready") {
-            this.clearSearchStatus();
-          } else {
-            this.setSearchStatus(status.message, status.progress ?? 0.5);
+      while (nextReq) {
+        const req = nextReq;
+        nextReq = null;
+        this.pendingSearch = null;
+
+        const controller = new AbortController();
+        this.searchAbortController = controller;
+
+        try {
+          const encoding = await this.queryEncoder.encode(
+            req.rawQuery,
+            (status) => {
+              if (controller.signal.aborted) return;
+              if (status.stage === "ready") {
+                this.clearSearchStatus();
+              } else {
+                this.setSearchStatus(status.message, status.progress ?? 0.5);
+              }
+            },
+            { ...req.options, signal: controller.signal },
+          );
+
+          if (controller.signal.aborted || this.pendingSearch) {
+            nextReq = this.pendingSearch;
+            continue;
           }
-        },
-        options,
-      );
 
-      const targetCases =
-        this.searchScope === "current"
-          ? [this.getCaseById(this.activeCaseId)].filter(
-              (c): c is VideoCase => c !== null,
-            )
-          : this.allCases();
+          const targetCases =
+            this.searchScope === "current"
+              ? [this.getCaseById(this.activeCaseId)].filter(
+                  (c): c is VideoCase => c !== null,
+                )
+              : this.allCases();
 
-      const result = searchVideoCases(targetCases, encoding, this.meta, 15);
-      this.currentResult = result;
-      this.activeHitIdx = -1;
+          const result = searchVideoCases(targetCases, encoding, this.meta, 15);
+          this.currentResult = result;
+          this.activeHitIdx = -1;
 
-      // Fire-and-forget anonymous telemetry (respects user opt-out; never sends video/filenames)
-      sendSearchTelemetry(result, targetCases, this.meta.version, this.privacySettings);
+          // Fire-and-forget anonymous telemetry (respects user opt-out; never sends video/filenames)
+          sendSearchTelemetry(result, targetCases, this.meta.version, this.privacySettings);
 
-      this.clearSearchStatus();
-      this.renderExpansionPills();
-      this.renderStarterChips();
-      this.renderSidebarCases();
-      this.renderResults();
-      this.syncHeatmap();
+          this.clearSearchStatus();
+          this.renderExpansionPills();
+          this.renderStarterChips();
+          this.renderSidebarCases();
+          this.renderResults();
+          this.syncHeatmap();
 
-      // If searching across all cases and the current case has no hits while another case does, switch view to top hit's case (without forcing autoplay)
-      if (result.hits.length > 0 && this.searchScope === "all") {
-        const activeHasHits = result.hits.some((h) => h.caseId === this.activeCaseId);
-        if (!activeHasHits) {
-          this.selectCase(result.hits[0].caseId, false);
+          // If searching across all cases and the current case has no hits while another case does, switch view to top hit's case (without forcing autoplay)
+          if (result.hits.length > 0 && this.searchScope === "all") {
+            const activeHasHits = result.hits.some((h) => h.caseId === this.activeCaseId);
+            if (!activeHasHits) {
+              this.selectCase(result.hits[0].caseId, false);
+            }
+          }
+        } catch (err) {
+          if (
+            controller.signal.aborted ||
+            this.pendingSearch ||
+            (err instanceof DOMException && err.name === "AbortError")
+          ) {
+            nextReq = this.pendingSearch;
+            continue;
+          }
+          this.setSearchStatus(
+            `Search failed: ${err instanceof Error ? err.message : String(err)}`,
+            0,
+          );
+        }
+
+        if (!nextReq && this.pendingSearch) {
+          nextReq = this.pendingSearch;
         }
       }
-    } catch (err) {
-      this.setSearchStatus(
-        `Search failed: ${err instanceof Error ? err.message : String(err)}`,
-        0,
-      );
     } finally {
+      this.searchAbortController = null;
       this.isSearching = false;
       this.searchBtn.disabled = false;
     }
@@ -1548,6 +1616,7 @@ export class SurgicalSearchApp {
   private renderResults(): void {
     const res = this.currentResult;
     if (!res) {
+      this.displayedHits = [];
       this.resultsHeaderTitleEl.textContent = "Ranked Moments";
       this.resultsMetaEl.textContent = "Select a starter query or enter text above";
       this.exportCsvBtn.disabled = true;
@@ -1574,30 +1643,42 @@ export class SurgicalSearchApp {
       ? activePhaseState.filterPhaseKey
       : null;
 
-    const displayedHits: Array<{ hit: SearchHit; origIdx: number }> = [];
-    for (let i = 0; i < res.hits.length; i++) {
-      const h = res.hits[i];
-      if (activeFilterKey && this.activeCaseId) {
-        if (h.caseId !== this.activeCaseId) continue;
-        const chapters = this.getActiveChapters(this.activeCaseId);
-        const ch = findChapterAtTimestamp(chapters, h.timestampSec);
-        if (!ch || ch.phaseKey !== activeFilterKey) continue;
+    let displayedHits: SearchHit[] = res.hits;
+    if (activeFilterKey && this.activeCaseId) {
+      const activeCase = this.getCaseById(this.activeCaseId);
+      const timeline = res.timelines.get(this.activeCaseId);
+      const chapters = this.getActiveChapters(this.activeCaseId);
+      if (activeCase && timeline && chapters.length > 0) {
+        displayedHits = computePhaseFilteredHits(
+          activeCase,
+          timeline,
+          chapters,
+          activeFilterKey,
+          this.meta?.hitWindowSeconds ?? 5,
+          15,
+        );
+      } else {
+        displayedHits = [];
       }
-      displayedHits.push({ hit: h, origIdx: i });
+    }
+    this.displayedHits = displayedHits;
+    if (this.activeHitIdx >= displayedHits.length) {
+      this.activeHitIdx = -1;
     }
 
     this.resultsHeaderTitleEl.textContent = activeFilterKey
-      ? `Ranked Moments (${displayedHits.length} of ${res.hits.length})`
+      ? `Ranked Moments (${displayedHits.length} in phase)`
       : `Ranked Moments (${res.hits.length})`;
     this.resultsMetaEl.textContent = `${totalMs} ms (${encLabel}) · ${res.wordings.length > 1 ? `${res.wordings.length} weighted phrasings` : `"${res.query}"`}`;
 
-    const hasHits = res.hits.length > 0;
-    this.exportCsvBtn.disabled = !hasHits;
-    this.exportJsonBtn.disabled = !hasHits;
-    this.prevHitBtn.disabled = !hasHits;
-    this.nextHitBtn.disabled = !hasHits;
+    const hasAnyHits = res.hits.length > 0;
+    const hasDisplayedHits = displayedHits.length > 0;
+    this.exportCsvBtn.disabled = !hasDisplayedHits;
+    this.exportJsonBtn.disabled = !hasDisplayedHits;
+    this.prevHitBtn.disabled = !hasDisplayedHits;
+    this.nextHitBtn.disabled = !hasDisplayedHits;
 
-    if (!hasHits) {
+    if (!hasAnyHits && !activeFilterKey) {
       this.resultsListEl.innerHTML = `<div class="results-empty">No matching frames found in the selected scope.</div>`;
       return;
     }
@@ -1617,30 +1698,35 @@ export class SurgicalSearchApp {
         .querySelector("#clear-phase-filter-btn")!
         .addEventListener("click", () => {
           activePhaseState.filterPhaseKey = null;
+          this.activeHitIdx = -1;
           this.renderPhasePanel();
           this.renderResults();
+          this.syncHeatmap();
         });
       nodes.push(filterBanner);
     }
 
-    const topConfidence = res.hits[0].confidence;
-    if (topConfidence < 0.2) {
+    const topConfidence = (hasDisplayedHits ? displayedHits[0] : res.hits[0])?.confidence ?? 0;
+    if (hasDisplayedHits && topConfidence < 0.2) {
       const warn = document.createElement("div");
       warn.className = "low-conf-banner";
       warn.dataset.testid = "low-conf-banner";
-      warn.innerHTML = `<strong>Low match confidence (top match ${Math.round(topConfidence * 100)}%)</strong> — this concept may not appear in the selected video(s), or may be outside the model's current training scope.`;
+      warn.innerHTML = `<strong>Low match confidence (top match ${Math.round(topConfidence * 100)}%)</strong> — this concept may not appear in the selected ${activeFilterKey ? "surgical phase" : "video(s)"}, or may be outside the model's current training scope.`;
       nodes.push(warn);
     }
 
     if (displayedHits.length === 0) {
       const empty = document.createElement("div");
       empty.className = "results-empty";
-      empty.textContent =
-        "No top-15 hits fall inside the selected surgical phase. Click 'Show all' above to see all hits.";
+      empty.textContent = activeFilterKey
+        ? this.searchScope === "current" && !res.timelines.has(this.activeCaseId ?? "")
+          ? "Re-run search on the current case to score frames in this surgical phase."
+          : "No indexed frames fall inside the selected surgical phase. Click 'Show all' above to see all hits."
+        : "No matching frames found in the selected scope.";
       nodes.push(empty);
     } else {
-      for (const { hit, origIdx } of displayedHits) {
-        nodes.push(this.buildHitCard(hit, origIdx));
+      for (let i = 0; i < displayedHits.length; i++) {
+        nodes.push(this.buildHitCard(displayedHits[i], i));
       }
     }
     this.resultsListEl.replaceChildren(...nodes);
@@ -1753,11 +1839,11 @@ export class SurgicalSearchApp {
   }
 
   private activateHit(idx: number): void {
-    const res = this.currentResult;
-    if (!res || idx < 0 || idx >= res.hits.length) return;
+    const hits = this.displayedHits;
+    if (idx < 0 || idx >= hits.length) return;
 
     this.activeHitIdx = idx;
-    const hit = res.hits[idx];
+    const hit = hits[idx];
 
     if (this.activeCaseId !== hit.caseId) {
       this.selectCase(hit.caseId, false);
@@ -1767,25 +1853,26 @@ export class SurgicalSearchApp {
     const seekSec = Math.max(0, hit.timestampSec - 2);
     this.seekVideo(seekSec, true);
 
-    // Update active highlight card styling & scroll into view
+    // Update active highlight card styling via data-hit-index & scroll into view
     const cards = this.resultsListEl.querySelectorAll<HTMLElement>(".hit-card");
-    cards.forEach((c, i) => {
-      c.classList.toggle("active", i === idx);
-      if (i === idx) {
+    cards.forEach((c) => {
+      const isMatch = Number(c.dataset.hitIndex) === idx;
+      c.classList.toggle("active", isMatch);
+      if (isMatch) {
         c.scrollIntoView({ block: "nearest", behavior: "smooth" });
       }
     });
   }
 
   private stepHit(delta: number): void {
-    const res = this.currentResult;
-    if (!res || res.hits.length === 0) return;
+    const hits = this.displayedHits;
+    if (hits.length === 0) return;
     const next =
       this.activeHitIdx < 0
         ? delta > 0
           ? 0
-          : res.hits.length - 1
-        : (this.activeHitIdx + delta + res.hits.length) % res.hits.length;
+          : hits.length - 1
+        : (this.activeHitIdx + delta + hits.length) % hits.length;
     this.activateHit(next);
   }
 
@@ -2029,6 +2116,14 @@ export class SurgicalSearchApp {
         const indexer = new LocalVideoIndexer();
         this.activeIndexer = indexer;
 
+        const fingerprint = makeFileFingerprint(
+          file,
+          this.meta.models.chest.sha256,
+        );
+        const existingSessionCase = this.localCases.find(
+          (c) => c.localMeta?.fingerprint === fingerprint,
+        );
+
         try {
           const result = await indexer.indexFile(
             file,
@@ -2053,8 +2148,12 @@ export class SurgicalSearchApp {
               }
               renderQueue();
             },
-            { fileHandle, persistIndex, procedure },
+            { fileHandle, persistIndex, procedure, existingSessionCase },
           );
+
+          if (fileHandle) {
+            this.localFileHandles.set(result.videoCase.id, fileHandle);
+          }
 
           queue[i].status = result.fromStoredIndex ? "cached" : "done";
           queue[i].detail = result.fromStoredIndex
@@ -2062,9 +2161,14 @@ export class SurgicalSearchApp {
             : `${persistIndex ? "Saved" : "Ready"} (${result.videoCase.frameCount} f)`;
           renderQueue();
 
-          // Replace if already present (from stored cache), otherwise prepend
+          // Replace if already present (revoking old blob URLs), otherwise prepend
           const existingIdx = this.localCases.findIndex((c) => c.id === result.videoCase.id);
           if (existingIdx >= 0) {
+            const prev = this.localCases[existingIdx];
+            if (prev !== result.videoCase) {
+              if (prev.videoUrl) URL.revokeObjectURL(prev.videoUrl);
+              prev.localSprites?.forEach((s) => URL.revokeObjectURL(s.objectUrl));
+            }
             this.localCases[existingIdx] = result.videoCase;
           } else {
             this.localCases.unshift(result.videoCase);
@@ -2127,11 +2231,6 @@ export class SurgicalSearchApp {
     const nextProc = trimmed || "local_video";
     target.procedure = nextProc;
 
-    // Keep cached IndexedDB record in sync when persisted
-    const stored = this.storedLocalRecords.get(caseId);
-    if (stored) {
-      stored.procedure = trimmed || undefined;
-    }
     if (target.localMeta?.persisted) {
       await updateLocalVideoProcedure(caseId, trimmed || undefined).catch(() => {});
     }
@@ -2139,6 +2238,11 @@ export class SurgicalSearchApp {
     // Update any active search hits for this case so exports & clip feedback reflect the new label
     if (this.currentResult) {
       for (const h of this.currentResult.hits) {
+        if (h.caseId === caseId) {
+          h.procedure = nextProc;
+        }
+      }
+      for (const h of this.displayedHits) {
         if (h.caseId === caseId) {
           h.procedure = nextProc;
         }
@@ -2163,13 +2267,13 @@ export class SurgicalSearchApp {
   }
 
   private async triggerRelinkLocalVideo(caseId: string): Promise<void> {
-    const rec = this.storedLocalRecords.get(caseId);
-    if (rec?.fileHandle && typeof rec.fileHandle.requestPermission === "function") {
+    const handle = this.localFileHandles.get(caseId);
+    if (handle && typeof handle.requestPermission === "function") {
       try {
-        const perm = await rec.fileHandle.requestPermission({ mode: "read" });
+        const perm = await handle.requestPermission({ mode: "read" });
         if (perm === "granted") {
-          const file = await rec.fileHandle.getFile();
-          this.attachRelinkedFile(caseId, file);
+          const file = await handle.getFile();
+          await this.attachRelinkedFile(caseId, file);
           return;
         }
       } catch {
@@ -2180,9 +2284,29 @@ export class SurgicalSearchApp {
     this.relinkFileInputEl.click();
   }
 
-  private attachRelinkedFile(caseId: string, file: File): void {
+  private async attachRelinkedFile(caseId: string, file: File): Promise<void> {
     const target = this.localCases.find((c) => c.id === caseId);
     if (!target) return;
+
+    // Guard against accidentally attaching a different patient/surgery video file
+    if (target.localMeta) {
+      const sizeMismatch = file.size !== target.localMeta.fileSize;
+      const nameMismatch = file.name !== target.localMeta.fileName;
+      let durationMismatch = false;
+      if (sizeMismatch || nameMismatch) {
+        const probedDur = await probeVideoDuration(file);
+        if (probedDur !== null && Math.abs(probedDur - target.durationSec) > 1.5) {
+          durationMismatch = true;
+        }
+      }
+      if (sizeMismatch || durationMismatch) {
+        const ok = window.confirm(
+          `Selected file "${file.name}" (${formatBytes(file.size)}) does not match the indexed recording "${target.localMeta.fileName}" (${formatBytes(target.localMeta.fileSize)}).\n\nAttach this video file anyway?`,
+        );
+        if (!ok) return;
+      }
+    }
+
     if (target.videoUrl) URL.revokeObjectURL(target.videoUrl);
     target.videoUrl = URL.createObjectURL(file);
     target.requiresRelink = false;
@@ -2198,7 +2322,9 @@ export class SurgicalSearchApp {
     const [removed] = this.localCases.splice(idx, 1);
     if (removed.videoUrl) URL.revokeObjectURL(removed.videoUrl);
     removed.localSprites?.forEach((s) => URL.revokeObjectURL(s.objectUrl));
-    this.storedLocalRecords.delete(caseId);
+    this.localFileHandles.delete(caseId);
+    this.phaseDetectSeq.delete(caseId);
+    this.phaseStates.delete(caseId);
     if (removed.localMeta?.persisted) {
       await deleteLocalVideo(caseId).catch(() => {});
     }
@@ -2221,7 +2347,9 @@ export class SurgicalSearchApp {
       if (c.localMeta?.persisted) {
         if (c.videoUrl) URL.revokeObjectURL(c.videoUrl);
         c.localSprites?.forEach((s) => URL.revokeObjectURL(s.objectUrl));
-        this.storedLocalRecords.delete(c.id);
+        this.localFileHandles.delete(c.id);
+        this.phaseDetectSeq.delete(c.id);
+        this.phaseStates.delete(c.id);
       } else {
         remaining.push(c);
       }
@@ -2315,6 +2443,10 @@ export class SurgicalSearchApp {
       return;
     }
 
+    const seq = (this.phaseDetectSeq.get(videoCase.id) ?? 0) + 1;
+    this.phaseDetectSeq.set(videoCase.id, seq);
+    const isStale = () => this.phaseDetectSeq.get(videoCase.id) !== seq;
+
     const prev = this.phaseStates.get(videoCase.id);
     const state: CasePhaseState = {
       enabled: true,
@@ -2340,10 +2472,12 @@ export class SurgicalSearchApp {
           videoCase.binned3s,
           this.phaseMeta,
           (msg) => {
+            if (isStale()) return;
             state.loadingMessage = msg;
             this.renderPhasePanel();
           },
         );
+        if (isStale()) return;
         state.detection = detection;
       }
 
@@ -2364,10 +2498,12 @@ export class SurgicalSearchApp {
               procMeta,
               this.phaseMeta,
               (msg) => {
+                if (isStale()) return;
                 state.loadingMessage = msg;
                 this.renderPhasePanel();
               },
             );
+          if (isStale()) return;
           state.chaptersDefault = chaptersDefault;
           state.chaptersCompleteSurgery = chaptersCompleteSurgery;
 
@@ -2382,13 +2518,16 @@ export class SurgicalSearchApp {
       state.loadingMessage = undefined;
       state.error = undefined;
     } catch (err) {
+      if (isStale()) return;
       state.loading = false;
       state.loadingMessage = undefined;
       state.error = err instanceof Error ? err.message : String(err);
     }
 
+    if (isStale()) return;
     this.renderPhasePanel();
     this.renderResults();
+    this.syncHeatmap();
   }
 
   private renderPhasePanel(): void {
@@ -2578,10 +2717,16 @@ export class SurgicalSearchApp {
       ?.addEventListener("change", (ev) => {
         const val = (ev.target as HTMLSelectElement).value;
         if (val === "__off__") {
+          this.phaseDetectSeq.set(
+            videoCase.id,
+            (this.phaseDetectSeq.get(videoCase.id) ?? 0) + 1,
+          );
           st.enabled = false;
           st.filterPhaseKey = null;
+          this.activeHitIdx = -1;
           this.renderPhasePanel();
           this.renderResults();
+          this.syncHeatmap();
         } else if (val === "__auto__") {
           void this.runLocalPhaseDetection(videoCase);
         } else {
@@ -2594,8 +2739,10 @@ export class SurgicalSearchApp {
       ?.addEventListener("click", () => {
         st.enabled = false;
         st.filterPhaseKey = null;
+        this.activeHitIdx = -1;
         this.renderPhasePanel();
         this.renderResults();
+        this.syncHeatmap();
       });
 
     this.phasePanelEl
@@ -2603,8 +2750,10 @@ export class SurgicalSearchApp {
       ?.addEventListener("change", (ev) => {
         st.completeSurgeryMode = (ev.target as HTMLInputElement).checked;
         st.filterPhaseKey = null;
+        this.activeHitIdx = -1;
         this.renderPhasePanel();
         this.renderResults();
+        this.syncHeatmap();
       });
 
     this.phasePanelEl
@@ -2623,8 +2772,10 @@ export class SurgicalSearchApp {
         btn.addEventListener("click", () => {
           const key = btn.dataset.phaseKey || null;
           st.filterPhaseKey = st.filterPhaseKey === key ? null : key;
+          this.activeHitIdx = -1;
           this.renderPhasePanel();
           this.renderResults();
+          this.syncHeatmap();
         });
       });
 
@@ -2650,12 +2801,22 @@ export class SurgicalSearchApp {
   // --- Privacy & AI Settings + Generated Synonym Pills ---
 
   private openPrivacyModal(): void {
-    this.toggleLlmEl.checked = this.privacySettings.llmExpansionEnabled;
-    this.toggleTelemetryEl.checked = this.privacySettings.telemetryEnabled;
-    if (!isRemoteApiConfigured()) {
+    const configured = isRemoteApiConfigured();
+    this.toggleLlmEl.disabled = !configured;
+    this.toggleTelemetryEl.disabled = !configured;
+    this.toggleLlmEl.checked = configured && this.privacySettings.llmExpansionEnabled;
+    this.toggleTelemetryEl.checked = configured && this.privacySettings.telemetryEnabled;
+
+    const optOutAllBtn =
+      this.privacyModalEl.querySelector<HTMLButtonElement>("#opt-out-all-btn");
+    if (optOutAllBtn) {
+      optOutAllBtn.disabled = !configured;
+    }
+
+    if (!configured) {
       this.privacyApiNoticeEl.innerHTML = `
         <div class="notice-box warn">
-          <strong>Worker endpoint not configured yet:</strong> Set <code>VITE_API_BASE_URL</code> to your deployed Cloudflare Worker URL to activate Together AI expansion and telemetry. Until then, all search runs 100% locally.
+          <strong>Remote Worker endpoint not configured in this build:</strong> Both AI query expansion and telemetry are inactive. All search runs 100% locally.
         </div>
       `;
     } else {
@@ -2664,31 +2825,103 @@ export class SurgicalSearchApp {
     this.privacyModalEl.classList.remove("hidden");
   }
 
+  private setPrivacySettings(next: PrivacySettings): void {
+    this.privacySettings = next;
+    this.toggleLlmEl.checked = next.llmExpansionEnabled;
+    this.toggleTelemetryEl.checked = next.telemetryEnabled;
+    savePrivacySettings(next);
+    this.updatePrivacyDisclosureUI();
+  }
+
   private updatePrivacyDisclosureUI(): void {
     const configured = isRemoteApiConfigured();
     const { llmExpansionEnabled, telemetryEnabled } = this.privacySettings;
+    const remoteActive = configured && (llmExpansionEnabled || telemetryEnabled);
+
+    this.privacyDisclosureBarEl.classList.toggle("disclosure-remote-active", remoteActive);
+    this.privacyDisclosureBarEl.classList.toggle("disclosure-local-only", !remoteActive);
 
     let textHtml: string;
+    let actionsHtml: string;
+
     if (!configured) {
-      textHtml = `<span><strong>Local-only search active</strong> (no search text or video leaves your computer).</span>`;
-    } else if (llmExpansionEnabled || telemetryEnabled) {
-      const activeParts: string[] = [];
-      if (llmExpansionEnabled) activeParts.push("AI synonym expansion (Together AI ZDR)");
-      if (telemetryEnabled) activeParts.push("anonymous query & score telemetry");
+      textHtml = `
+        <span class="privacy-disclosure-main">
+          <span class="local-only-badge" data-testid="local-only-badge"><span class="dot"></span> Local-only search</span>
+          <span>No search text or video leaves your computer (remote API disabled in this environment).</span>
+        </span>
+      `;
+      actionsHtml = `
+        <span class="privacy-disclosure-actions">
+          <button type="button" class="link-btn" id="inline-privacy-btn" data-testid="inline-privacy-btn">Settings</button>
+        </span>
+      `;
+    } else if (remoteActive) {
+      const summary =
+        llmExpansionEnabled && telemetryEnabled
+          ? "AI query expansion (Together AI ZDR) &amp; anonymous search telemetry are <strong>ON</strong>"
+          : llmExpansionEnabled
+            ? "AI query expansion (Together AI ZDR) is <strong>ON</strong> (telemetry OFF)"
+            : "Anonymous search telemetry is <strong>ON</strong> (AI expansion OFF)";
       textHtml = `
         <span class="privacy-disclosure-main">
           <span class="no-phi-badge" data-testid="no-phi-badge">Do not enter PHI in search</span>
-          <span>Text-only features on: <strong>${activeParts.join(" + ")}</strong> (video never leaves your computer).</span>
+          <span>${summary} — video never leaves your computer.</span>
+        </span>
+      `;
+      actionsHtml = `
+        <span class="privacy-disclosure-actions">
+          <button
+            type="button"
+            class="inline-opt-out-btn"
+            id="inline-opt-out-btn"
+            data-testid="inline-opt-out-btn"
+            title="Immediately turn off AI query expansion and anonymous search telemetry"
+          >Opt out (Local-only)</button>
+          <button type="button" class="link-btn" id="inline-privacy-btn" data-testid="inline-privacy-btn">Settings</button>
         </span>
       `;
     } else {
-      textHtml = `<span><strong>Strict local-only mode:</strong> neither video nor search text leaves your computer.</span>`;
+      textHtml = `
+        <span class="privacy-disclosure-main">
+          <span class="local-only-badge" data-testid="local-only-badge"><span class="dot"></span> Opted out · Strict local-only</span>
+          <span>Neither video nor search text leaves your computer.</span>
+        </span>
+      `;
+      actionsHtml = `
+        <span class="privacy-disclosure-actions">
+          <button
+            type="button"
+            class="inline-opt-in-btn"
+            id="inline-opt-in-btn"
+            data-testid="inline-opt-in-btn"
+            title="Re-enable AI query expansion and anonymous search telemetry"
+          >Opt back in</button>
+          <button type="button" class="link-btn" id="inline-privacy-btn" data-testid="inline-privacy-btn">Settings</button>
+        </span>
+      `;
     }
 
-    this.privacyDisclosureBarEl.innerHTML = `
-      ${textHtml}
-      <button type="button" class="link-btn" id="inline-privacy-btn">${llmExpansionEnabled || telemetryEnabled ? "Opt out / Settings" : "Settings"}</button>
-    `;
+    this.privacyDisclosureBarEl.innerHTML = `${textHtml}${actionsHtml}`;
+
+    this.privacyDisclosureBarEl
+      .querySelector("#inline-opt-out-btn")
+      ?.addEventListener("click", () => {
+        this.setPrivacySettings({
+          llmExpansionEnabled: false,
+          telemetryEnabled: false,
+        });
+      });
+
+    this.privacyDisclosureBarEl
+      .querySelector("#inline-opt-in-btn")
+      ?.addEventListener("click", () => {
+        this.setPrivacySettings({
+          llmExpansionEnabled: true,
+          telemetryEnabled: true,
+        });
+      });
+
     this.privacyDisclosureBarEl
       .querySelector("#inline-privacy-btn")
       ?.addEventListener("click", () => this.openPrivacyModal());

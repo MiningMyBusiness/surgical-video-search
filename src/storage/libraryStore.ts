@@ -75,6 +75,33 @@ function openDb(): Promise<IDBDatabase> {
   });
 }
 
+export async function listLocalVideoIds(): Promise<string[]> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, "readonly");
+    const store = tx.objectStore(STORE_NAME);
+    const req = store.getAllKeys();
+    req.onsuccess = () => {
+      const keys = (req.result ?? []).map((k) => String(k));
+      resolve(keys);
+    };
+    req.onerror = () => reject(req.error ?? new Error("Failed to read local video keys."));
+    tx.oncomplete = () => db.close();
+  });
+}
+
+export async function getLocalVideoById(id: string): Promise<StoredLocalVideo | null> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, "readonly");
+    const store = tx.objectStore(STORE_NAME);
+    const req = store.get(id);
+    req.onsuccess = () => resolve((req.result as StoredLocalVideo) ?? null);
+    req.onerror = () => reject(req.error ?? new Error("Failed to read local video."));
+    tx.oncomplete = () => db.close();
+  });
+}
+
 export async function listLocalVideos(): Promise<StoredLocalVideo[]> {
   const db = await openDb();
   return new Promise((resolve, reject) => {

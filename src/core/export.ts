@@ -12,8 +12,19 @@ export function formatTimestamp(sec: number): string {
   return hrs > 0 ? `${hrs}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
-function escapeCsvCell(val: string | number): string {
-  const str = String(val);
+const NUMERIC_LITERAL_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
+const FORMULA_TRIGGER_RE = /^[\t\r ]*[=+\-@]/;
+
+export function escapeCsvCell(val: string | number): string {
+  let str = String(val);
+  // Neutralize spreadsheet formula triggers (=, +, -, @) while keeping valid negative numbers intact
+  if (
+    typeof val === "string" &&
+    FORMULA_TRIGGER_RE.test(str) &&
+    !NUMERIC_LITERAL_RE.test(str.trim())
+  ) {
+    str = `'${str}`;
+  }
   if (/[",\n\r]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }

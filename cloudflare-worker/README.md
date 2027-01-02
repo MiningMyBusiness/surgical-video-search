@@ -20,7 +20,7 @@ npx wrangler login
 npx wrangler d1 create surgical-video-search-telemetry
 ```
 
-3. Copy the `database_id` printed by Wrangler and paste it into `cloudflare-worker/wrangler.toml` (replacing `REPLACE_WITH_YOUR_D1_DATABASE_ID`).
+3. Copy the `database_id` printed by Wrangler and paste it into `cloudflare-worker/wrangler.jsonc` (replacing `database_id`), then run `npm run types` to keep `worker-configuration.d.ts` synced.
 
 ```bash
 # 4. Initialize the database table on Cloudflare

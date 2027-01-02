@@ -202,6 +202,7 @@ export interface EncoderStatusUpdate {
 
 export interface QueryEncodeOptions {
   skipLlmExpansion?: boolean;
+  signal?: AbortSignal;
 }
 
 export interface QueryEncoder {

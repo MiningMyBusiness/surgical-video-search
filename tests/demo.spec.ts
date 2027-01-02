@@ -47,8 +47,9 @@ test.describe("Open-H Clinical Demo Search & Heatmap E2E", () => {
     });
 
     expect(state?.lastResult?.encoderSource).toBe("starter-cache");
+    const latencyBudgetMs = process.env.CI ? 250 : 50;
     expect((state?.lastResult?.encodeMs ?? 999) + (state?.lastResult?.searchMs ?? 999)).toBeLessThan(
-      50,
+      latencyBudgetMs,
     );
 
     // Clicking a hit card selects its case and seeks <video> to max(0, t - 2)

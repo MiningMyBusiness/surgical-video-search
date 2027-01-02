@@ -60,8 +60,11 @@ export async function hydrateStoredLocalVideo(
   meta: AdapterMeta,
   videoUrl: string | null = null,
   persisted = true,
+  predecodedRawFeatures?: Float32Array,
+  precomputedBinned3s?: Binned3sSegment[],
 ): Promise<VideoCase> {
-  const rawFeatures = decodeFloat16Buffer(record.rawFeaturesFp16);
+  const rawFeatures =
+    predecodedRawFeatures ?? decodeFloat16Buffer(record.rawFeaturesFp16);
   const timestampsSec = new Int32Array(record.timestampsSec.slice(0));
   const segmentIds = new Int32Array(record.segmentIds.slice(0));
 
@@ -74,13 +77,14 @@ export async function hydrateStoredLocalVideo(
   );
 
   const binned3s =
-    record.binned3s && record.binned3s.length > 0
+    precomputedBinned3s ??
+    (record.binned3s && record.binned3s.length > 0
       ? deserializeBinned3s(record.binned3s)
       : binFeatures3s(rawFeatures, timestampsSec, segmentIds, {
           dim: meta.visionDim,
           binSeconds: 3,
           maxSegmentGapSeconds: 12,
-        });
+        }));
 
   const localSprites: LocalSpriteChunk[] = record.spriteChunks.map((chunk) => ({
     objectUrl: URL.createObjectURL(chunk.blob),
@@ -129,9 +133,10 @@ export async function hydrateStoredLocalVideo(
 async function pumpHtml5Fallback(
   file: File,
   worker: Worker,
-  isCancelled: () => boolean,
+  signal: AbortSignal,
   durationLimitSec?: number,
 ): Promise<void> {
+  if (signal.aborted) return;
   const url = URL.createObjectURL(file);
   const video = document.createElement("video");
   video.muted = true;
@@ -141,22 +146,35 @@ async function pumpHtml5Fallback(
 
   const waitEvent = (name: string) =>
     new Promise<void>((resolve, reject) => {
-      const timer = window.setTimeout(
-        () => reject(new Error(`HTML5 video player timed out waiting for ${name}`)),
-        20_000,
-      );
-      const onOk = () => {
+      if (signal.aborted) {
+        reject(new DOMException("Indexing cancelled.", "AbortError"));
+        return;
+      }
+      const cleanup = () => {
         clearTimeout(timer);
+        video.removeEventListener(name, onOk);
         video.removeEventListener("error", onErr);
+        signal.removeEventListener("abort", onAbort);
+      };
+      const timer = globalThis.setTimeout(() => {
+        cleanup();
+        reject(new Error(`HTML5 video player timed out waiting for ${name}`));
+      }, 20_000);
+      const onOk = () => {
+        cleanup();
         resolve();
       };
       const onErr = () => {
-        clearTimeout(timer);
-        video.removeEventListener(name, onOk);
+        cleanup();
         reject(new Error("The browser's HTML5 video player could not decode this file."));
+      };
+      const onAbort = () => {
+        cleanup();
+        reject(new DOMException("Indexing cancelled.", "AbortError"));
       };
       video.addEventListener(name, onOk, { once: true });
       video.addEventListener("error", onErr, { once: true });
+      signal.addEventListener("abort", onAbort, { once: true });
     });
 
   try {
@@ -179,24 +197,37 @@ async function pumpHtml5Fallback(
     if (!ctx) throw new Error("2D canvas context unavailable for video fallback.");
 
     for (let s = 0; s < totalSec; s++) {
-      if (isCancelled()) return;
+      if (signal.aborted) return;
       const seekDone = waitEvent("seeked");
       video.currentTime = s + 0.001;
       await seekDone;
-      if (isCancelled()) return;
+      if (signal.aborted) return;
 
       ctx.drawImage(video, 0, 0, width, height);
       const imgData = ctx.getImageData(0, 0, width, height);
       const rgbaBuffer = imgData.data.buffer;
 
       const ack = new Promise<void>((resolve) => {
+        const cleanup = () => {
+          worker.removeEventListener("message", handler);
+          signal.removeEventListener("abort", onAbort);
+        };
         const handler = (ev: MessageEvent<WorkerOutMessage>) => {
-          if (ev.data.type === "fallback-ready" || ev.data.type === "error" || ev.data.type === "cancelled") {
-            worker.removeEventListener("message", handler);
+          if (
+            ev.data.type === "fallback-ready" ||
+            ev.data.type === "error" ||
+            ev.data.type === "cancelled"
+          ) {
+            cleanup();
             resolve();
           }
         };
+        const onAbort = () => {
+          cleanup();
+          resolve();
+        };
         worker.addEventListener("message", handler);
+        signal.addEventListener("abort", onAbort, { once: true });
       });
 
       const msg: WorkerInMessage = {
@@ -212,25 +243,30 @@ async function pumpHtml5Fallback(
       await ack;
     }
 
-    if (!isCancelled()) {
+    if (!signal.aborted) {
       worker.postMessage({ type: "fallback-finish" } satisfies WorkerInMessage);
     }
   } catch (err) {
+    if (signal.aborted || (err instanceof DOMException && err.name === "AbortError")) {
+      return;
+    }
     worker.postMessage({
       type: "fallback-abort",
       reason: err instanceof Error ? err.message : String(err),
     } satisfies WorkerInMessage);
   } finally {
+    video.removeAttribute("src");
+    video.load();
     URL.revokeObjectURL(url);
   }
 }
 
 export class LocalVideoIndexer {
   private worker: Worker | null = null;
-  private cancelled = false;
+  private cancelController = new AbortController();
 
   cancel(): void {
-    this.cancelled = true;
+    this.cancelController.abort();
     this.worker?.postMessage({ type: "cancel" } satisfies WorkerInMessage);
   }
 
@@ -243,12 +279,37 @@ export class LocalVideoIndexer {
       durationLimitSec?: number;
       persistIndex?: boolean;
       procedure?: string;
+      existingSessionCase?: VideoCase;
     },
   ): Promise<IndexedVideoResult> {
-    this.cancelled = false;
+    this.cancelController = new AbortController();
     const persistIndex = options?.persistIndex ?? false;
     const chosenProcedure = options?.procedure?.trim() || undefined;
     const fingerprint = makeFileFingerprint(file, meta.models.chest.sha256);
+
+    // 0. Reuse in-memory session index if the same file was already indexed in this tab
+    if (
+      options?.existingSessionCase &&
+      options.existingSessionCase.localMeta?.fingerprint === fingerprint &&
+      !persistIndex
+    ) {
+      const reused = options.existingSessionCase;
+      if (chosenProcedure) {
+        reused.procedure = chosenProcedure;
+      }
+      if (!reused.videoUrl) {
+        reused.videoUrl = URL.createObjectURL(file);
+        reused.requiresRelink = false;
+      }
+      onProgress({
+        stage: "done",
+        message: `Reused active session index (${reused.frameCount} frames)`,
+        progress: 1,
+        validFrames: reused.frameCount,
+        droppedBlackFrames: reused.localMeta?.droppedBlackFrames,
+      });
+      return { videoCase: reused, fromStoredIndex: true };
+    }
 
     // 1. Check IndexedDB cache first (reuse if previously opted-in and saved for this exact file + model)
     try {
@@ -310,7 +371,7 @@ export class LocalVideoIndexer {
           void pumpHtml5Fallback(
             file,
             worker,
-            () => this.cancelled,
+            this.cancelController.signal,
             options?.durationLimitSec,
           );
         } else if (msg.type === "complete") {
@@ -361,7 +422,10 @@ export class LocalVideoIndexer {
     });
 
     // 3. Build record and persist to IndexedDB ONLY if user explicitly opted in
-    const id = `local_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+    const id =
+      options?.existingSessionCase?.localMeta?.fingerprint === fingerprint
+        ? options.existingSessionCase.id
+        : `local_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
     const record: StoredLocalVideo = {
       id,
       fingerprint,
@@ -418,6 +482,8 @@ export class LocalVideoIndexer {
       meta,
       videoUrl,
       actuallyPersisted,
+      rawFeaturesF32,
+      binned3sSegments,
     );
 
     onProgress({

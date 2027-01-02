@@ -6,5 +6,7 @@ cloudflare-worker/.wrangler/
 public/media
 playwright-report/
 test-results/
+.env*.local
+cloudflare-worker/.dev.vars
 .DS_Store
 *.log
